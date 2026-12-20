@@ -1,0 +1,22 @@
+{
+  "about": "Numbers the checks once let through: a rise where the fact is a fall, a percentage grounded only by a headline's date or by an RSI level. And a good line once dropped: a fund's name carries a number (Midcap 150) that is in the title, not in a fact.",
+  "job": "holding",
+  "sheet": {
+    "subject": "holding:11",
+    "title": "Holding: Midcap 150 Index Fund E (mutual fund)",
+    "facts": [
+      { "id": "f1", "text": "Trend: Uptrend (4 of 5 checks rising, 0 falling)" },
+      { "id": "f2", "text": "Price change over 1 year: −12.0%" },
+      { "id": "f3", "text": "RSI: 62" },
+      { "id": "n1", "text": "2026-12-10 · Mint · Results · Q3 profit rises 5%" }
+    ]
+  },
+  "reply": "This Midcap 150 fund is in an uptrend, with 4 of 5 checks rising. [f1]\nIt rose 12% over the past year. [f2]\nShares fell 10% after the results. [n1]\nIt is up 62% by one measure. [f3]\nIt is 12.0% lower than a year ago, and its RSI is 62. [f2][f3]",
+  "expect": {
+    "kept": [
+      "This Midcap 150 fund is in an uptrend, with 4 of 5 checks rising.",
+      "It is 12.0% lower than a year ago, and its RSI is 62."
+    ],
+    "dropped": ["12 not in the cited facts", "10 not in the cited facts", "62 not in the cited facts"]
+  }
+}

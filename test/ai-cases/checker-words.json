@@ -1,0 +1,20 @@
+{
+  "about": "A market note: a fact that gives a fall in words ('2.3% below') must accept the same figure written with its sign, refuse it written as a rise, and direction words must agree with signed facts.",
+  "job": "market",
+  "sheet": {
+    "subject": "market",
+    "title": "Indian and US markets",
+    "facts": [
+      { "id": "f1", "text": "Trend: Nifty 50 downtrend, 2.3% below its 200 EMA; 1 of 6 indices rising" },
+      { "id": "f2", "text": "Nifty 50: Downtrend, 1 month −1.4%, 1 year +3.0%, −9.5% from its 52-week high" }
+    ]
+  },
+  "reply": "The Nifty 50 sits −2.3% from its 200 EMA. [f1]\nThe Nifty 50 is 2.3% above its 200 EMA. [f1]\nIt is 9.5% off its 52-week high and up 3.0% over a year. [f2]\nIt rose 1.4% this month. [f2]",
+  "expect": {
+    "kept": [
+      "The Nifty 50 sits −2.3% from its 200 EMA.",
+      "It is 9.5% off its 52-week high and up 3.0% over a year."
+    ],
+    "dropped": ["2.3 not in the cited facts", "1.4 not in the cited facts"]
+  }
+}

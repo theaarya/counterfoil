@@ -1,0 +1,68 @@
+import { parseCsv, stripBom } from "../lib/csv";
+import { parseZerodhaTradebook } from "./zerodha";
+
+// Trades pasted as text: Zerodha's tradebook export, or a plain sheet with Date, Symbol, Type, Units and Price.
+
+// Splits come from the exchange by themselves.
+export const TRADE_KINDS = ["buy", "sell", "dividend", "bonus"] as const;
+export type TradeKind = (typeof TRADE_KINDS)[number];
+
+export interface PlainTrade {
+  date: string;
+  /** Exchange symbol, ISIN, fund (AMFI) code or Yahoo ticker. */
+  symbol: string;
+  kind: TradeKind;
+  units: number;
+  /** Per unit; a dividend's is what each unit was paid. */
+  price: number;
+  fees: number;
+}
+
+const KIND_WORDS: Record<string, TradeKind> = {
+  buy: "buy", b: "buy", sip: "buy", vest: "buy", purchase: "buy", bought: "buy", sell: "sell", s: "sell", sold: "sell", redeem: "sell", redemption: "sell", dividend: "dividend", bonus: "bonus",
+};
+const COLUMNS = { date: ["date", "trade date", "trade_date"], symbol: ["symbol", "isin", "ticker", "stock", "fund"], kind: ["type", "trade type", "trade_type", "side", "action"], units: ["units", "quantity", "qty", "shares"], price: ["price", "nav"], fees: ["fees", "charges", "commission"] } as const;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** 2026-04-25, 25/04/2026, 25-04-2026 or 25 Apr 2026. Day comes before month, as written in India. */
+export function readDate(text: string): string | null {
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
+  const local = /^(\d{1,2})[/\- ](\d{1,2}|[a-z]{3})[a-z]*[/\-, ]+(\d{4})$/i.exec(text.trim());
+  const month = local ? (/^\d+$/.test(local[2] as string) ? Number(local[2]) : MONTHS.indexOf((local[2] as string).toLowerCase()) + 1) : 0;
+  const [y, m, d] = iso ? [Number(iso[1]), Number(iso[2]), Number(iso[3])] : local ? [Number(local[3]), month, Number(local[1])] : [0, 0, 0];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  // A date that rolls over (31 April, month 13) was not a date.
+  return y > 1900 && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : null;
+}
+
+const readNumber = (text: string) => (text.trim() === "" ? Number.NaN : Number(text.replace(/[₹$,\s]/g, "")));
+
+const tabbed = (text: string) => text.split(/\r?\n/).filter((l) => l.trim() !== "").map((l) => l.split("\t"));
+
+export function parseTrades(text: string): PlainTrade[] {
+  const plain = stripBom(text);
+  // Cells copied from Sheets or Excel arrive with tabs between them.
+  const [header, ...rows] = plain.split("\n", 1)[0]?.includes("\t") ? tabbed(plain) : parseCsv(plain);
+  if (!header) throw new Error("Nothing was pasted");
+  const names = header.map((h) => h.trim().toLowerCase());
+  if (names.includes("order_execution_time")) return parseZerodhaTradebook(text).map((t) => ({ date: t.tradeDate, symbol: t.isin, kind: t.side, units: t.quantity, price: t.price, fees: 0 }));
+  const at = (column: keyof typeof COLUMNS) => names.findIndex((n) => (COLUMNS[column] as readonly string[]).includes(n));
+  const missing = (["date", "symbol", "kind", "units", "price"] as const).filter((c) => at(c) < 0);
+  if (missing.length > 0) throw new Error(`The first line needs these headings: Date, Symbol, Type, Units, Price (missing: ${missing.map((m) => (m === "kind" ? "type" : m)).join(", ")})`);
+  return rows.map((row, i) => {
+    const cell = (column: keyof typeof COLUMNS) => (row[at(column)] ?? "").trim();
+    const date = readDate(cell("date"));
+    const kind = KIND_WORDS[cell("kind").toLowerCase()];
+    // Some sheets write a sale as minus units; a minus on anything else is a slip.
+    const signed = readNumber(cell("units"));
+    const units = kind === "sell" ? Math.abs(signed) : signed;
+    // Units given free have no price.
+    const free = kind === "bonus";
+    const price = free && cell("price") === "" ? 0 : readNumber(cell("price"));
+    const fees = at("fees") < 0 || cell("fees") === "" ? 0 : Math.abs(readNumber(cell("fees")));
+    if (!date) throw new Error(`Line ${i + 2}: the date is not one`);
+    if (!kind) throw new Error(`Line ${i + 2}: type should be Buy, Sell, Dividend or Bonus`);
+    if (cell("symbol") === "" || !(units > 0) || !(free ? price >= 0 : price > 0) || !Number.isFinite(fees)) throw new Error(`Line ${i + 2}: symbol, units or price is missing`);
+    return { date, symbol: cell("symbol"), kind, units, price, fees };
+  });
+}

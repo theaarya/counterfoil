@@ -1,0 +1,22 @@
+{
+  "about": "gpt-oss cites with 【f1】 by habit, sometimes lists several ids in one bracket, and says 'this holding' as a noun. All three lines are fine and were once dropped.",
+  "job": "holding",
+  "sheet": {
+    "subject": "holding:9",
+    "title": "Holding: Index Fund B (mutual fund)",
+    "facts": [
+      { "id": "f1", "text": "Share of the family's investments: 7.5%" },
+      { "id": "f2", "text": "Trend: Uptrend (4 of 5 checks rising, 1 falling)" },
+      { "id": "f3", "text": "Price change over 1 year: +5.20%" }
+    ]
+  },
+  "reply": "This holding is 7.5% of the family's investments.【f1】\nIt is in an uptrend, with 4 of 5 checks rising and +5.2% over a year.[f2, f3]\nFour of its five trend checks are rising.【f2】",
+  "expect": {
+    "kept": [
+      "This holding is 7.5% of the family's investments.",
+      "It is in an uptrend, with 4 of 5 checks rising and +5.2% over a year.",
+      "Four of its five trend checks are rising."
+    ],
+    "dropped": []
+  }
+}

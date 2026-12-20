@@ -1,0 +1,17 @@
+{
+  "about": "'Hold' is advice even when a cited fact says 'Holdings': the word must match whole, not as the start of a longer one.",
+  "job": "portfolio",
+  "sheet": {
+    "subject": "portfolio",
+    "title": "The family's investments, across everyone",
+    "facts": [
+      { "id": "f1", "text": "Holdings: 6" },
+      { "id": "f2", "text": "Largest holdings: Fund A 30.0%, Fund B 20.0%, Stock C 10.0%" }
+    ]
+  },
+  "reply": "The family has 6 holdings, the largest Fund A at 30.0%. [f1][f2]\nHold all 6 holdings for now. [f1]",
+  "expect": {
+    "kept": ["The family has 6 holdings, the largest Fund A at 30.0%."],
+    "dropped": ["advice word \"Hold\""]
+  }
+}

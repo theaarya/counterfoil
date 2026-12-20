@@ -1,0 +1,25 @@
+{
+  "about": "A fund's note. The reply mixes good lines with the mistakes the checks exist for: a number not in the facts, advice, and a citation the sheet doesn't have.",
+  "job": "holding",
+  "sheet": {
+    "subject": "holding:7",
+    "title": "Holding: Flexi Cap Fund A (mutual fund)",
+    "facts": [
+      { "id": "f1", "text": "Share of the family's investments: 15.0%" },
+      { "id": "f2", "text": "Counterfoil's word: Continue, because beat its index in 30 of 40 3-year periods" },
+      { "id": "f3", "text": "Trend: Uptrend (3 of 5 checks rising, 1 falling)" },
+      { "id": "f4", "text": "Above 200 EMA: +4.1%" },
+      { "id": "f5", "text": "Fund return over 1 year: +10.46%; its index (Nifty 500 TRI): +9.30%" },
+      { "id": "f6", "text": "Yearly fee (expense ratio): 0.55%" },
+      { "id": "n1", "text": "2026-12-11 · Mint · Fund manager change at the fund house" }
+    ]
+  },
+  "reply": "The fund is in an uptrend, 4.1% above its 200-day average, and beat its index over the last year: +10.5% against +9.3%. [f3][f4][f5]\nThe fund house changed a fund manager this week. [n1]\nIt has beaten its index in 80% of 3-year periods, so you should keep adding. [f2]\nIts fee is low at 0.55% a year. [f9]",
+  "expect": {
+    "kept": [
+      "The fund is in an uptrend, 4.1% above its 200-day average, and beat its index over the last year: +10.5% against +9.3%.",
+      "The fund house changed a fund manager this week."
+    ],
+    "dropped": ["80 not in the cited facts", "cites f9, which the sheet doesn't have"]
+  }
+}

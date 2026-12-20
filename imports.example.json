@@ -1,0 +1,25 @@
+{
+  "people": [
+    { "id": "me", "displayName": "Me" },
+    { "id": "partner", "displayName": "Partner" }
+  ],
+  "accounts": [
+    {
+      "id": "broker",
+      "format": "zerodha_tradebook",
+      "platform": "Zerodha",
+      "label": "Zerodha",
+      "owners": [{ "personId": "me", "share": 1 }]
+    },
+    {
+      "id": "joint-savings",
+      "format": "sbi_xlsx",
+      "platform": "SBI",
+      "label": "Joint savings",
+      "owners": [
+        { "personId": "me", "share": 0.5 },
+        { "personId": "partner", "share": 0.5 }
+      ]
+    }
+  ]
+}

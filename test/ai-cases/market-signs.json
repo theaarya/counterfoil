@@ -1,0 +1,21 @@
+{
+  "about": "A market note that flips a sign (the index fell 2.1%, the reply says +2.1%) and predicts a rebound.",
+  "job": "market",
+  "sheet": {
+    "subject": "market",
+    "title": "Indian and US markets",
+    "facts": [
+      { "id": "f1", "text": "Trend: Nifty 50 above its 200 EMA; 5 of 8 indices rising" },
+      { "id": "f2", "text": "Nifty 50: Uptrend, 1 month −2.1%, 1 year +9.8%, −4.3% from its 52-week high" },
+      { "id": "f3", "text": "Mood: India VIX 14.2, calm" }
+    ]
+  },
+  "reply": "Nifty 50 is still in an uptrend over the year (+9.8%) though it slipped −2.1% this month. [f2]\nNifty 50 gained +2.1% this month. [f2]\nMarkets will rebound soon as fear stays low (VIX 14.2). [f3]\n- Fear is low: India VIX is at 14.2. [f3]",
+  "expect": {
+    "kept": [
+      "Nifty 50 is still in an uptrend over the year (+9.8%) though it slipped −2.1% this month.",
+      "Fear is low: India VIX is at 14.2."
+    ],
+    "dropped": ["+2.1 not in the cited facts", "advice word \"will rebound\""]
+  }
+}

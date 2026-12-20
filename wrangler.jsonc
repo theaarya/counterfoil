@@ -1,0 +1,102 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // One Worker: dashboard, /mcp and /ingest/* routes, a daily cron and the collector Workflow.
+  // Everything lives under env.dev, env.mine and env.prod; there is no top-level deploy target.
+  // Values in <angle brackets> are placeholders: see "Run it every night on Cloudflare" in README.md.
+  "name": "counterfoil",
+  "account_id": "<your-cloudflare-account-id>",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  // agents/mcp needs node:async_hooks. global_fetch_strictly_public lets the OAuth provider fetch MCP clients'
+  // metadata documents (CIMD) without same-zone routing (SSRF protection); every other fetch here is public anyway.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+  // Half the code to read each time the Worker starts, and to hold while it runs.
+  "minify": true,
+  // Self-hosted fonts (public/fonts, OFL). Matching paths are served before the Worker runs; nothing private lives here.
+  "assets": { "directory": "./public" },
+  "env": {
+    // dev: sample data, LOCAL ONLY (`npm run dev`). Never deploy it: it has no login.
+    "dev": {
+      "name": "counterfoil-dev",
+      "vars": {
+        "ENVIRONMENT": "dev",
+        // local-stub: no login and no MCP OAuth, and only for requests to localhost (src/auth/guard.ts).
+        "AUTH_MODE": "local-stub"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "counterfoil-dev",
+          // Local only, so any id works.
+          "database_id": "00000000-0000-4000-8000-00000000de00",
+          "migrations_dir": "migrations"
+        }
+      ],
+      // Local only, so any id works; the local stub never reaches the OAuth provider.
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "000000000000000000000000000000de" }],
+      "workflows": [
+        { "name": "counterfoil-collector-dev", "binding": "COLLECTOR", "class_name": "CollectorWorkflow" }
+      ],
+      // 08:00 IST = 02:30 UTC.
+      "triggers": { "crons": ["30 2 * * *"] }
+    },
+    // mine: your own data, kept on this computer (`npm run import`, then `npm run mine`). LOCAL ONLY, like dev.
+    "mine": {
+      "name": "counterfoil-mine",
+      "vars": { "ENVIRONMENT": "mine", "AUTH_MODE": "local-stub" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "counterfoil-mine",
+          "database_id": "00000000-0000-4000-8000-000000003141",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000003141" }],
+      "workflows": [
+        { "name": "counterfoil-collector-mine", "binding": "COLLECTOR", "class_name": "CollectorWorkflow" }
+      ],
+      "triggers": { "crons": ["30 2 * * *"] }
+    },
+    // prod: your own data on your own Cloudflare account, and the only environment to deploy.
+    "prod": {
+      "name": "counterfoil",
+      "vars": {
+        "ENVIRONMENT": "prod",
+        // access: Cloudflare Access signs the owner in; every page checks its JWT (src/auth/guard.ts); /mcp by OAuth.
+        // Missing vars fail closed.
+        "AUTH_MODE": "access",
+        // Zero Trust team domain (issuer; certs at /cdn-cgi/access/certs), the Access app's AUD tag, and the one email let in.
+        "ACCESS_TEAM_DOMAIN": "https://<your-team>.cloudflareaccess.com",
+        "ACCESS_AUD": "<your-access-application-aud>",
+        "ACCESS_EMAIL": "<your-email>",
+        // Phone notifications name it as the sender (VAPID); the key is the VAPID_PRIVATE_KEY secret.
+        "APP_ORIGIN": "https://<your-domain>"
+      },
+      // Workers AI for the notes and questions (src/ai). Prod only: dev runs --local, which has no AI.
+      "ai": { "binding": "AI" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "counterfoil-prod",
+          "database_id": "<your-d1-database-id>",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<your-kv-namespace-id>" }],
+      // A page makes several back-to-back queries, so it helps to run the Worker beside the database:
+      // set "placement" to the region D1 chose if that is far from you.
+      // Put the domain behind Cloudflare Access; let machine paths (/mcp, /oauth/*, /.well-known/*,
+      // /ingest/invoice) skip Access, since they keep their own auth.
+      "routes": [{ "pattern": "<your-domain>", "custom_domain": true }],
+      // Only the custom domain, so Access can't be skipped through workers.dev or a version's preview URL.
+      "workers_dev": false,
+      "preview_urls": false,
+      "workflows": [
+        { "name": "counterfoil-collector", "binding": "COLLECTOR", "class_name": "CollectorWorkflow" }
+      ],
+      "triggers": { "crons": ["30 2 * * *"] }
+    }
+  }
+}

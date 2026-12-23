@@ -1,10 +1,10 @@
 import type { Child, FC } from "hono/jsx";
 import { SLEEVES, type Mix, type Sleeve } from "../analysis/advice";
 import { checkPoints, shareAfter } from "../analysis/check";
-import type { InvestedMonth } from "../analysis/period";
+import type { InvestedMonth, PathPoint } from "../analysis/period";
 import type { CheckResult, FundHit } from "../db/check";
 import { ACTIONS, VERDICTS, type Action, type Decision, type DecisionCheck } from "../db/decisions";
-import { FAMILY, INVESTED_GROUPS, MAIN_INDEX, PERIODS, type Period, type PeriodAnswer, type PeriodAsk, type PeriodTable } from "../db/periods";
+import { FAMILY, INVESTED_GROUPS, MAIN_INDEX, PERIODS, type Period, type PeriodAnswer, type PeriodAsk, type PeriodTable, type StoredPeriod } from "../db/periods";
 import type { TradeForm } from "../db/portfolio";
 import { ASSET_CLASS_LABELS } from "../db/queries";
 import { DAYS_PER_YEAR } from "../lib/dates";
@@ -43,52 +43,128 @@ const rateOf = (r: { yearly: number | null; overPeriod: number | null }, days: n
 const rateText = (rate: number | null) => (rate === null ? "—" : pct(rate, true));
 const toneOf = (n: number | null) => (n === null ? "muted" : changeTone(n * 1e4));
 
-const YoursAgainst: FC<{ table: PeriodTable; scope: string }> = ({ table, scope }) => {
-  const rows = (Object.keys(PERIODS) as Period[]).flatMap((period) => table.filter((t) => t.scopeKey === scope && t.period === period));
-  if (rows.length === 0) return <p class="empty">Worked out in the next nightly run (8 am).</p>;
-  const main = rows.find((r) => r.period === "all") ?? (rows[0] as PeriodTable[number]);
-  const same = main.result.index[MAIN_INDEX];
-  const ahead = same ? main.result.endPaise - same.endPaise : null;
+/** How a sentence names what stands in for an index: a real fund's price, costs and dividends in it. */
+const FUND_WORDS: Record<string, string> = { "S&P 500": "an S&P 500 fund", Gold: "a gold fund" };
+const fundWords = (name: string) => FUND_WORDS[name] ?? `a ${name} fund`;
+const leftOutText = (n: number) => (n > 0 ? ` ${n} holding${n === 1 ? "" : "s"} without buy dates left out on both sides.` : "");
+
+/** The fund asked for, or the first there is when that one was left out for want of a price. */
+export const drawnFund = (result: StoredPeriod | undefined, asked: string) => (!result || result.index[asked] ? asked : (Object.keys(result.index)[0] ?? asked));
+
+/** The investments' line beside the same money in one fund. */
+export const SameLine: FC<{ path: readonly PathPoint[]; chosen: string }> = ({ path, chosen }) =>
+  path.length > 2 ? (
+    <div class="chart">
+      <LineChart
+        points={path.map((p) => ({ date: p.date, valueInrPaise: p.paise }))}
+        name="You"
+        compare={{ label: `Same money in ${fundWords(chosen)}`, values: path.map((p) => p.index[chosen] ?? null) }}
+        label={`Your investments beside the same money in ${fundWords(chosen)}`}
+      />
+    </div>
+  ) : (
+    <p class="empty">The line is drawn after the next nightly run (8 am).</p>
+  );
+
+/** What was put in, on the same days, in each fund: what it would be now. A tap on one draws it (the layout's script). */
+export const SameMoney: FC<{ result: StoredPeriod | undefined; chosen: string }> = ({ result, chosen: asked }) => {
+  const chosen = drawnFund(result, asked);
+  const same = result?.index[chosen];
+  if (!result || !same) return <p class="empty" id="same">Worked out in the next nightly run (8 am).</p>;
+  const ahead = (worth: number) => result.endPaise - worth;
+  const words = (gap: number) => (gap < 0 ? "behind" : "ahead");
   return (
-    <>
-      {ahead !== null && same ? (
-        <div class="foot lead">
-          {ahead >= 0 ? "Ahead by " : "Behind by "}
-          <b class={`fig ${changeTone(ahead)}`}>{inr(Math.abs(ahead))}</b> since {longDate(main.result.from)}: the same money, put in and taken out on the same days, would be <span class="fig">{inr(same.endPaise)}</span> in a {MAIN_INDEX} index fund. You have{" "}
-          <span class="fig">{inr(main.result.endPaise)}</span>.
-          {main.result.leftOut.length > 0 ? <span class="muted">{` Not counted on either side: ${main.result.leftOut.length} holding${main.result.leftOut.length === 1 ? "" : "s"} without buy dates, named below.`}</span> : null}
-        </div>
-      ) : null}
-      <table class="data cmpt">
+    <div id="same">
+      <p class="mid">
+        {inr(Math.abs(ahead(same.endPaise)))} <small>{`${words(ahead(same.endPaise))} ${ahead(same.endPaise) < 0 ? "" : "of "}${fundWords(chosen)}`}</small>
+      </p>
+      <p class="muted sm">{`Everything put in since ${longDate(result.from)}, on the same days, in each fund instead.${leftOutText(result.leftOut.length)}`}</p>
+      <SameLine path={result.path ?? []} chosen={chosen} />
+      <table class="data cmpt same">
         <thead>
           <tr>
-            <th scope="col">Period</th>
-            <th scope="col" class="num">You</th>
-            {Object.keys(main.result.index).map((name) => (
-              <th scope="col" class="num">{name}</th>
-            ))}
+            <th scope="col">Same money in <small class="muted">tap one to draw it</small></th>
+            <th scope="col" class="num">Now</th>
+            <th scope="col" class="num">You are</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ period, result }) => {
-            const yearly = result.days >= DAYS_PER_YEAR;
-            return (
-              <tr>
-                <th scope="row">
-                  {PERIODS[period]}
-                  <small>{yearly ? "a year" : "in all"}</small>
-                </th>
-                <td class={`num ${toneOf(rateOf(result, result.days))}`}>{rateText(rateOf(result, result.days))}</td>
-                {Object.keys(main.result.index).map((name) => {
-                  const index = result.index[name];
-                  return <td class="num">{index ? rateText(rateOf(index, result.days)) : "—"}</td>;
-                })}
-              </tr>
-            );
-          })}
+          <tr>
+            <th scope="row">Your investments</th>
+            <td class="num fig">{inr(result.endPaise)}</td>
+            <td />
+          </tr>
+          {Object.entries(result.index).map(([name, r]) => (
+            <tr>
+              <th scope="row">
+                <a href={`/?vs=${encodeURIComponent(name)}#same`} data-swap="same" aria-current={name === chosen ? "true" : undefined}>
+                  {name}
+                </a>
+              </th>
+              <td class="num fig">{inr(r.endPaise)}</td>
+              <td class={`num ${changeTone(ahead(r.endPaise))}`}>
+                <span class="fig">{inr(Math.abs(ahead(r.endPaise)))}</span> {words(ahead(r.endPaise))}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
+    </div>
+  );
+};
+
+/** How far the investments are from the same money in the main fund, since the start. */
+export const Behind: FC<{ table: PeriodTable; scope: string }> = ({ table, scope }) => {
+  const all = table.find((t) => t.scopeKey === scope && t.period === "all")?.result;
+  const same = all?.index[MAIN_INDEX];
+  if (!all || !same) return null;
+  const ahead = all.endPaise - same.endPaise;
+  return (
+    <>
+      <p class="mid">
+        <span class="fig">{inr(Math.abs(ahead))}</span> <small>{`${ahead < 0 ? "behind" : "ahead of"} ${fundWords(MAIN_INDEX)}`}</small>
+      </p>
+      <p class="muted sm">{`The same money, put in and taken out on the same days since ${longDate(all.from)}.${leftOutText(all.leftOut.length)}`}</p>
     </>
+  );
+};
+
+/** What you made beside each fund, over the usual periods. */
+export const RatesTable: FC<{ table: PeriodTable; scope: string }> = ({ table, scope }) => {
+  const rows = (Object.keys(PERIODS) as Period[]).flatMap((period) => table.filter((t) => t.scopeKey === scope && t.period === period));
+  const main = rows.find((r) => r.period === "all") ?? rows[0];
+  if (!main) return <p class="empty">Worked out in the next nightly run (8 am).</p>;
+  return (
+    <table class="data cmpt">
+      <thead>
+        <tr>
+          <th scope="col">Return</th>
+          {rows.map(({ period, result }) => (
+            <th scope="col" class="num">
+              {PERIODS[period]}
+              <small>{result.days >= DAYS_PER_YEAR ? "a year" : "in all"}</small>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">You</th>
+          {rows.map(({ result }) => (
+            <td class={`num ${toneOf(rateOf(result, result.days))}`}>{rateText(rateOf(result, result.days))}</td>
+          ))}
+        </tr>
+        {Object.keys(main.result.index).map((name) => (
+          <tr>
+            <th scope="row">{name}</th>
+            {rows.map(({ result }) => {
+              const index = result.index[name];
+              return <td class="num">{index ? rateText(rateOf(index, result.days)) : "—"}</td>;
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 };
 
@@ -206,11 +282,7 @@ const Answer: FC<{ answer: PeriodAnswer }> = ({ answer }) => {
           </tbody>
         </table>
       </div>
-      {path.length > 2 ? (
-        <div class="chart">
-          <LineChart points={path.map((p) => ({ date: p.date, valueInrPaise: p.paise }))} name="You" compare={{ label: `Same money in ${MAIN_INDEX}`, values: path.map((p) => p.indexPaise) }} label={`Your holdings beside the same money in a ${MAIN_INDEX} index fund`} />
-        </div>
-      ) : null}
+      {path.length > 2 ? <SameLine path={path} chosen={MAIN_INDEX} /> : null}
       {leftOut.length > 0 ? (
         <p class="note">
           ⚠ Left out of both sides: {leftOut.join(", ")}. {answer.seenFrom ? `Their buy dates are not known; from ${longDate(answer.seenFrom)} on they count. ` : ""}
@@ -240,9 +312,12 @@ export const ReturnsPage: FC<{
       <>
     <Section title="You against the index" meta={personId ? people.find((p) => p.id === personId)?.displayName : "Family"}>
       <div class="panel">
-        <YoursAgainst table={table} scope={personId ?? FAMILY} />
+        <div class="foot lead">
+          <Behind table={table} scope={personId ?? FAMILY} />
+        </div>
+        <RatesTable table={table} scope={personId ?? FAMILY} />
       </div>
-      <p class="note">The index is a real index fund's price (UTI Nifty 50, Motilal Oswal S&amp;P 500), in rupees, with its costs and dividends in it. A year or more shows the yearly rate (XIRR).</p>
+      <p class="note">Each is a real fund's price (UTI Nifty 50, Motilal Oswal S&amp;P 500, ICICI Prudential Nasdaq 100, SBI Gold), in rupees, with its costs and dividends in it. A year or more shows the yearly rate (XIRR).</p>
     </Section>
     {personId ? null : <EachPerson table={table} people={people} />}
     <Section id="any" title="Any dates, any holding">
@@ -596,7 +671,7 @@ export const DecisionsPage: FC<{ decisions: Decision[]; people: Person[]; today:
                   <form class="foot acts" method="post" action="/wealth/decisions/remove">
                     <span>{next ? `Next look back ${longDate(next.dueOn)}` : "All look backs done"}</span>
                     <input type="hidden" name="id" value={String(d.id)} />
-                    <button class="ghost">Remove</button>
+                    <button type="submit" class="ghost">Remove</button>
                   </form>
                 </li>
               );

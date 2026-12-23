@@ -12,7 +12,7 @@ export const LIMITS = {
 } as const;
 export type Limits = Record<keyof typeof LIMITS, number>;
 
-/** What Counterfoil speaks up about, on Home and on the phone. */
+/** What Counterfoil speaks up about on Home. */
 export const KINDS = {
   spend: { label: "A category runs high", says: (l: Limits) => `More than ${l.over}% over what a usual month takes` },
   odd: { label: "A payment looks odd", says: () => "Paid twice, a bank charge, or a large one to someone new" },

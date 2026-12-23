@@ -1,5 +1,8 @@
 // Sorting headlines for the page: what kind of story each is, and one row per story when several publishers ran it.
-// Rules read titles only (no model, no sentiment scores); anything they can't place shows without a label.
+// Rules read titles only; anything they can't place shows without a label. Whether a story matters and is good or bad
+// news is a decision model's reading (src/ai/decide.ts), counted here.
+
+import { addDays, istDate } from "../lib/dates";
 
 export interface Headline {
   kind: "news" | "filing";
@@ -12,6 +15,8 @@ export interface Headline {
 export interface Story<T extends Headline> {
   /** The row shown: a top publisher's if one ran it, else the newest. */
   lead: T;
+  /** Every version of it, the shown one included, newest first. */
+  members: T[];
   /** Other publishers' versions folded under it. */
   more: number;
   label: string | null;
@@ -72,6 +77,13 @@ const overlap = (a: Set<string>, b: Set<string>) => {
   return union === 0 ? 0 : common / union;
 };
 
+/** Whether two headlines tell the same story: close in time, and sharing enough words besides the holding's own name. */
+export function sameStory(a: Pick<Headline, "title" | "publishedAt">, b: Pick<Headline, "title" | "publishedAt">, name: string): boolean {
+  if (Math.abs(Date.parse(a.publishedAt) - Date.parse(b.publishedAt)) > SAME_STORY_HOURS * 3_600_000) return false;
+  const skip = words(name, new Set());
+  return overlap(words(a.title, skip), words(b.title, skip)) >= SAME_STORY;
+}
+
 /**
  * One row per story, newest story first. Headlines within 72 hours sharing a quarter of their words (the holding's
  * own name aside) fold into one; filings never fold.
@@ -79,24 +91,25 @@ const overlap = (a: Set<string>, b: Set<string>) => {
 export function groupStories<T extends Headline>(items: T[], name: string | null = null): Story<T>[] {
   const skip = name ? words(name, new Set()) : new Set<string>();
   const sorted = [...items].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-  const groups: { members: T[]; words: Set<string>[] }[] = [];
+  const groups: { members: T[]; words: Set<string>[]; times: number[] }[] = [];
   for (const item of sorted) {
     const w = words(item.title, skip);
-    const near = (other: T) => Math.abs(Date.parse(other.publishedAt) - Date.parse(item.publishedAt)) <= SAME_STORY_HOURS * 3_600_000;
+    const time = Date.parse(item.publishedAt);
     const group =
-      item.kind === "filing" ? undefined : groups.find((g) => g.members[0]?.kind === "news" && g.members.some((m, i) => near(m) && overlap(g.words[i] as Set<string>, w) >= SAME_STORY));
+      item.kind === "filing" ? undefined : groups.find((g) => g.members[0]?.kind === "news" && g.words.some((had, i) => Math.abs(g.times[i]! - time) <= SAME_STORY_HOURS * 3_600_000 && overlap(had, w) >= SAME_STORY));
     if (group) {
       group.members.push(item);
       group.words.push(w);
-    } else groups.push({ members: [item], words: [w] });
+      group.times.push(time);
+    } else groups.push({ members: [item], words: [w], times: [time] });
   }
   return groups
     .map(({ members }) => {
       const lead = members.find((m) => isTopPublisher(m.publisher)) ?? (members[0] as T);
-      return { lead, more: members.length - 1, label: headlineLabel(lead), newest: (members[0] as T).publishedAt };
+      return { lead, members, more: members.length - 1, label: headlineLabel(lead), newest: (members[0] as T).publishedAt };
     })
     .sort((a, b) => b.newest.localeCompare(a.newest))
-    .map(({ lead, more, label }) => ({ lead, more, label }));
+    .map(({ lead, members, more, label }) => ({ lead, members, more, label }));
 }
 
 /** Kinds of headline that say something happened, and kinds that retell a price move or give a view. */
@@ -109,4 +122,35 @@ export const MATTERS_FROM = 0.5;
 export function ruleMatters(h: Pick<Headline, "kind" | "title" | "url">): number {
   const label = headlineLabel(h);
   return label === null ? MATTERS_FROM : EVENT_LABELS.has(label) ? 0.8 : BACKGROUND_LABELS.has(label) ? 0.2 : MATTERS_FROM;
+}
+
+/** From here up a headline is good news for the holding, and from the same below zero bad; between them it is neither way. */
+const TONE_FROM = 0.5;
+/** Read as bad at or under this. */
+export const BAD_TO = -TONE_FROM;
+export const toneWord = (tone: number | null): "good" | "bad" | null => (tone === null ? null : tone >= TONE_FROM ? "good" : tone <= BAD_TO ? "bad" : null);
+
+/** The news on a holding is counted over this many days. */
+export const TONE_DAYS = 7;
+
+export interface NewsTone {
+  good: number;
+  bad: number;
+  neither: number;
+  /** Stories that matter but that the model hasn't read for tone: never counted as good, bad or neither. */
+  unread: number;
+}
+
+/** This week's stories that matter, counted from the same rows a page lists, so the count and the list can't disagree. */
+export function newsTone(stories: readonly { tone: number | null; matters: number; publishedAt: string }[], today: string): NewsTone {
+  const count: NewsTone = { good: 0, bad: 0, neither: 0, unread: 0 };
+  const from = addDays(today, -TONE_DAYS);
+  for (const s of stories) if (s.matters >= MATTERS_FROM && istDate(new Date(s.publishedAt)) >= from) count[s.tone === null ? "unread" : (toneWord(s.tone) ?? "neither")]++;
+  return count;
+}
+
+/** "3 good, 1 bad, 2 neither way", or null when there is nothing to count. */
+export function toneCount({ good, bad, neither }: NewsTone): string | null {
+  const parts = [good > 0 ? `${good} good` : null, bad > 0 ? `${bad} bad` : null, neither > 0 ? `${neither} neither way` : null].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : null;
 }

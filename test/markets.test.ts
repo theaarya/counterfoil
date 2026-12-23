@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { addDays, addMonths } from "../src/lib/dates";
 import { app } from "../src/app";
-import { fundOverlap, marketOverview } from "../src/db/markets";
+import { rateRows } from "../src/analysis/fixedincome";
+import { fundOverlap, latestReadings, marketOverview } from "../src/db/markets";
+import type { Fetcher } from "../src/prices/sources";
 import type { HoldingRow } from "../src/db/queries";
-import { benchmarkFor, computeFundStats, computeSignals, computeUsMood, fetchNews, quarterStart, isListingTitle, newsName, passesGate, planOf, seekingAlphaUrl, syncFundHoldings, updateFundSeries, updateYahooSeries, US_VIX_SERIES, yahooSymbol, type NewsTarget } from "../src/markets/collect";
+import { recordMarketReadings, benchmarkFor, computeFundStats, computeSignals, computeUsMood, fetchNews, quarterStart, isListingTitle, newsName, passesGate, planOf, seekingAlphaUrl, syncFundHoldings, updateFundSeries, updateYahooSeries, US_VIX_SERIES, yahooSymbol, type NewsTarget } from "../src/markets/collect";
 import { createTestDb } from "./helpers/d1";
 import { companyKey, feedDate, lookupInJsonMap, parseFundDataMonth, parseFundPortfolio, parseIndexHistory, parseIndexSnapshot, parseMarketMood, parseMmi, parseNsdlFpi, parseNsiRates, parseParticipantOi, parseRbiRates, parseRss, parseSebiMfDaily, parseValuation } from "../src/markets/sources";
 
@@ -130,6 +132,39 @@ describe("small savings", () => {
   it("dates a January to March column in the later calendar year", () => {
     const jan = html.replaceAll("<td></td></tr>", "<td>7.2</td></tr>");
     expect(parseNsiRates(jan).quarterStart).toBe("2027-01-01");
+    expect(parseNsiRates(jan).bondNsc).toEqual({ quarterStart: "2027-01-01", rate: 7.2 });
+  });
+
+  it("takes the floating rate bond's NSC rate from the quarter it last reset in, not the newest", () => {
+    const nsc = (values: string[]) => html.replace(row("5 Year National Savings Certificate", "7.7"), `<tr><td>5 Year National Savings Certificate</td>${values.map((v) => `<td>${v}</td>`).join("")}</tr>`);
+    // Changed on 1 October: the bond keeps July's until 1 January.
+    expect(parseNsiRates(nsc(["7.7", "7.7", "7.7", "7.7", "7.6", "7.5", "7.2", ""])).bondNsc).toEqual({ quarterStart: "2026-07-01", rate: 7.5 });
+    // Changed on 1 April: January's stands.
+    expect(parseNsiRates(nsc(["7.7", "7.7", "7.7", "7.4", "7.1", "", "", ""])).bondNsc).toEqual({ quarterStart: "2026-01-01", rate: 7.4 });
+  });
+
+  it("leaves out a scheme whose newest cell is still empty, and asks again until NSC's is there", async () => {
+    const db = await createTestDb();
+    const filled = html.replaceAll("<td></td></tr>", "<td>7.2</td></tr>");
+    const waiting = filled.replace(/(National Savings Certificate<\/td>(?:<td>7\.7<\/td>){7})<td>7\.2<\/td>/, "$1<td></td>");
+    const got = parseNsiRates(waiting);
+    expect([got.quarterStart, got.rates.some((r) => r.metric === "ss_nsc"), got.rates.length, got.bondNsc]).toEqual(["2027-01-01", false, 10, { quarterStart: "2026-07-01", rate: 7.7 }]);
+    const night = (page: string) => recordMarketReadings(db, async (url) => (String(url).includes("nsiindia") ? new Response(page) : new Response("", { status: 503 })), null, "2027-01-01");
+    await night(html);
+    await night(waiting);
+    await night(filled);
+    const now = await latestReadings(db);
+    expect([now.ss_nsc, now.frsb!.asOf, rateRows(now).find((r) => r.metric === "frsb")!.rate.toFixed(2)]).toEqual([{ value: 7.2, asOf: "2027-01-01" }, "2027-01-01", "7.55"]);
+  });
+
+  it("stores the bond at the rate of its last reset, beside the quarter's own rates", async () => {
+    const db = await createTestDb();
+    const changed = html.replace(row("5 Year National Savings Certificate", "7.7"), `<tr><td>5 Year National Savings Certificate</td>${["7.7", "7.7", "7.7", "7.7", "7.7", "7.5", "7.2", ""].map((v) => `<td>${v}</td>`).join("")}</tr>`);
+    const only: Fetcher = async (url) => (String(url).includes("nsiindia") ? new Response(changed) : new Response("", { status: 503 }));
+    await recordMarketReadings(db, only, null, "2026-12-12");
+    const { results } = await db.prepare("SELECT metric, value, as_of AS asOf FROM market_daily WHERE metric IN ('frsb', 'ss_nsc') ORDER BY metric").all();
+    expect(results).toEqual([{ metric: "frsb", value: 7.85, asOf: "2026-07-01" }, { metric: "ss_nsc", value: 7.2, asOf: "2026-10-01" }]);
+    expect(rateRows(await latestReadings(db)).find((r) => r.metric === "frsb")!.rate).toBe(7.85);
   });
 
   it("finds the quarter a day falls in", () => {

@@ -2,8 +2,8 @@
 // The year itself rolls over each 1 April (taxYearOf); RULES stay 2026-27's until a Budget changes them.
 // Budget 2026 changed no rates. Checked in December 2026 against the Act's sections and the Finance Bill 2026:
 // slabs 202(1) · rebate 156 (new regime: slab tax only, 156(3); old regime: not against equity LTCG, 198(7)) ·
-// equity STCG 196 · equity LTCG 198 (₹1.25 lakh a
-// year tax-free; unused basic exemption reduces both, in either regime) · other LTCG 197 · presumptive income for
+// equity STCG 196 · equity LTCG 198 (₹1.25 lakh a year
+// tax-free; unused basic exemption reduces both, in either regime) · other LTCG 197 · presumptive income for
 // professionals 58(2) (was 44ADA): 50% of receipts, up to ₹75 lakh of receipts when cash is at most 5%;
 // advance tax in one instalment by 15 March (408) · clubbing 99: a gift from an adult child to a parent is not
 // clubbed and is exempt for them; a gift between spouses is clubbed with the giver.
@@ -76,8 +76,6 @@ export const RULES = {
   debtBySlabFrom: "2023-04-01",
   presumptiveShare: 0.5,
   presumptiveReceiptsLimit: 7_500_000,
-  /** A year's receipts from services past which a GST registration is needed, exports counted (CGST Act s.22, 2(6)). */
-  gstReceipts: 2_000_000,
   /** Presumptive business income (58(2) Sl.1, was 44AD): 6% of receipts taken digitally, 8% of the rest, up to ₹2 crore of
    * turnover (₹3 crore when cash is at most 5%). Work outside the specified professions (small freelance
    * or teaching income, say) is often shown as other income ⚠ (a CA's call). */
@@ -85,8 +83,8 @@ export const RULES = {
   salaryStandardDeduction: { new: 75_000, old: 50_000 },
   /** Rent: 30% of the annual value is deducted for repairs. */
   rentStandardDeduction: 0.3,
-  /** Old regime only: yearly caps (seniors: 60 and over). */
-  oldDeductionCaps: { ded_80c: 150_000, ded_nps: 50_000, ded_health: 25_000, ded_health_senior: 50_000, ded_interest: 10_000, ded_interest_senior: 50_000 },
+  /** Old regime only: yearly caps (seniors: 60 and over). HRA is typed as the exempt part, so it has none. */
+  oldDeductionCaps: { ded_80c: 150_000, ded_nps: 50_000, ded_health: 25_000, ded_health_senior: 50_000, ded_interest: 10_000, ded_interest_senior: 50_000, ded_home_loan: 200_000 },
   /** Crypto and other virtual digital assets: a flat rate on gains, nothing else deducted, losses set off against nothing. */
   vdaRate: 0.3,
   /** A minor child's income clubbed with a parent's (99(1)(c)): this much per child is exempt, in the old regime only. */
@@ -251,7 +249,7 @@ export const presumptiveIncome = (receipts: number) => (receipts > RULES.presump
 // ── income typed in, deductions, tax paid ────────────────────────────────────────────────────────────────
 
 export const INCOME_KINDS = ["salary", "professional", "business", "rent", "other"] as const;
-export const DEDUCTION_KINDS = ["ded_80c", "ded_nps", "ded_health", "ded_health_parents", "ded_interest"] as const;
+export const DEDUCTION_KINDS = ["ded_80c", "ded_nps", "ded_health", "ded_health_parents", "ded_interest", "ded_hra", "ded_home_loan"] as const;
 export const PAYMENT_KINDS = ["tds", "advance"] as const;
 export type IncomeLineKind = (typeof INCOME_KINDS)[number];
 export type DeductionKind = (typeof DEDUCTION_KINDS)[number];
@@ -307,6 +305,8 @@ export function oldRegimeDeductions(amounts: Partial<Record<DeductionKind, numbe
     ded_health: senior ? caps.ded_health_senior : caps.ded_health,
     ded_health_parents: parentSenior ? caps.ded_health_senior : caps.ded_health,
     ded_interest: senior ? caps.ded_interest_senior : caps.ded_interest,
+    ded_hra: Number.POSITIVE_INFINITY,
+    ded_home_loan: caps.ded_home_loan,
   };
   return DEDUCTION_KINDS.reduce((sum, k) => sum + Math.min(Math.max(0, amounts[k] ?? 0), capOf[k]), 0);
 }

@@ -1,15 +1,16 @@
 import type { Child, FC } from "hono/jsx";
+import type { Meaning } from "../analysis/decide";
 import { DICGC_COVER, FRSB_SPREAD, rateRows } from "../analysis/fixedincome";
-import { MATTERS_FROM } from "../analysis/news";
-import { marketReading, mmiWord, technicalView, VIX_CALM, vixWord } from "../analysis/reading";
-import type { FlowMonth, MarketOverview, NewsItem, Reading, SignalEvent } from "../db/markets";
+import { MATTERS_FROM, toneCount, type NewsTone } from "../analysis/news";
+import { dailySince, marketReading, mmiWord, moodBefore, technicalView, VIX_CALM, vixWord } from "../analysis/reading";
+import type { FlowMonth, MarketOverview, MoodHistory, NewsItem, Reading, SignalEvent } from "../db/markets";
 import { VALUATION_INDICES } from "../markets/collect";
-import { Ico, Spark } from "./charts";
+import { Ico, LevelLine, Spark } from "./charts";
 import { dayMonth, longDate, pct, shortMonthYear } from "./format";
 import { Term } from "./glossary";
 import { Section } from "./pages";
 import { Bars, More, MoreList } from "./parts";
-import { crore, DirectionList, Explain, Gauge, lakhs, numberDate, ordinal, p0, Readings, SortedNews, tone } from "./research";
+import { crore, DirectionList, Explain, Gauge, lakhs, numberDate, ordinal, p0, Readings, Said, SortedNews, tone } from "./research";
 import { Table } from "./taxsheet";
 
 // Markets: the background to what is held, in plain words. One page to read, the figures behind it a page each. None of it
@@ -20,7 +21,8 @@ const rate2 = (percent: number) => `${percent.toFixed(2)}%`;
 const usVixWord = (v: number) => vixWord(v, VIX_CALM.us);
 
 /** Interest rates shown before the rest are asked for. */
-const MAIN_RATES = ["ss_ppf", "ss_nsc", "bank_fd_high", "ss_td_1y", "tbill_364d"];
+const MAIN_RATES = ["ss_ppf", "ss_nsc", "bank_fd_high", "ss_td_1y", "tbill_364d", "bank_savings"];
+const MAIN_NAMES: Record<string, string> = { ss_ppf: "PPF, tax-free", bank_savings: "Savings account" };
 const MAIN_STORIES = 5;
 
 /**
@@ -33,6 +35,55 @@ export const SOLD_ON_DIPS = [
   { index: "Nifty 50", since: 2008, stayed: 0.106, sold: 0.078 },
   { index: "S&P 500", since: 1970, stayed: 0.08, sold: 0.068 },
 ] as const;
+
+/**
+ * What acting on a weak market cost, against putting the same money in every month and holding: new money kept out of
+ * whatever was below its 10-month average, and selling it. July 2007 to October 2026, after tax, from the rule lab
+ * (rules/reports/allocation.md).
+ */
+const ACTED_ON_WEAKNESS = { paused: 0.103, sold: 0.205 };
+
+const MeansForYou: FC<{ rows: readonly Meaning[]; target: boolean; asOf: string }> = ({ rows, target, asOf }) =>
+  rows.length === 0 ? null : (
+    <section class="sec c12" id="means">
+      <header>
+        <h2>What this means for what you hold</h2>
+        <span class="muted sm">{`as of ${dayMonth(asOf)}`}</span>
+      </header>
+      <table class="data means">
+        <thead>
+          <tr>
+            <th scope="col">Reading</th>
+            <th scope="col">Now</th>
+            <th scope="col">Of what you hold</th>
+            <th scope="col">To do</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr>
+              <th scope="row">{r.href ? <a href={r.href}>{r.topic}</a> : r.topic}</th>
+              <td>
+                {r.now}
+                {r.detail ? <small>{r.detail}</small> : null}
+              </td>
+              <td>{r.held}</td>
+              <td>{r.todo}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p class="note">
+        {`Tested on 2007 to 2026: holding back new money while a market was weak ended ${pct(ACTED_ON_WEAKNESS.paused, false, 0)} behind carrying on, and selling ended ${pct(ACTED_ON_WEAKNESS.sold, false, 0)} behind. So no reading here says to stop or sell.`}
+        {target ? null : (
+          <>
+            {" "}
+            Set <a href="/wealth#decide">your target mix</a> and this also says where new money goes.
+          </>
+        )}
+      </p>
+    </section>
+  );
 
 const AllRates: FC<{ readings: Record<string, Reading> }> = ({ readings }) => {
   const rows = rateRows(readings);
@@ -62,20 +113,21 @@ export const MarketsPage: FC<{
   year: ReadonlyMap<string, readonly { value: number }[]>;
   /** Headlines on what is held, for the person in view. */
   news: readonly (NewsItem & { label: string })[];
+  /** What each reading changes for what is held, and whether there is a target mix to go by. */
+  means: { rows: readonly Meaning[]; target: boolean };
   read: Child;
-}> = ({ overview, today, year, news, read }) => {
+}> = ({ overview, today, year, news, means, read }) => {
   const reading = marketReading(overview);
   const rates = rateRows(overview.readings);
   const repo = overview.readings.rbi_repo;
-  const savings = overview.readings.bank_savings;
   const kept = news.filter((n) => n.matters >= MATTERS_FROM);
   const bars = [
-    ...rates.filter((r) => MAIN_RATES.includes(r.metric)).map((r) => ({ label: r.metric === "ss_ppf" ? "PPF, tax-free" : `${r.name}, ${r.meta.split(" · ")[0]}`, value: r.rate, text: rate2(r.rate) })),
-    ...(savings ? [{ label: "Savings account", value: savings.value, text: rate2(savings.value) }] : []),
+    ...rates.filter((r) => MAIN_RATES.includes(r.metric)).map((r) => ({ label: MAIN_NAMES[r.metric] ?? `${r.name}, ${r.meta.split(" · ")[0]}`, value: r.rate, text: rate2(r.rate) })),
   ];
   return (
     <div class="page full">
       <div class="grid12">
+        <MeansForYou {...means} asOf={today} />
         {read || reading.length > 0 ? (
           <div class="c12 stack">
             {read}
@@ -134,13 +186,16 @@ export const MarketsPage: FC<{
                 <li>
                   <small>{n.label}</small>
                   <a href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</a>
-                  <small>{[n.publisher, dayMonth(n.publishedAt.slice(0, 10)), n.more > 0 ? `${n.more} more like it` : null].filter(Boolean).join(", ")}</small>
+                  <small>
+                    <Said tone={n.tone} />
+                    {[n.publisher, dayMonth(n.publishedAt.slice(0, 10)), n.more > 0 ? `${n.more} more like it` : null].filter(Boolean).join(", ")}
+                  </small>
                 </li>
               ))}
             </ul>
           )}
           <p>
-            <More href="/markets/news">All headlines, and market news</More>
+            <More href="/markets/news">More headlines, and market news</More>
           </p>
         </section>
         <section class="sec c5">
@@ -158,12 +213,12 @@ export const MarketsPage: FC<{
         </section>
         <MoreList
           items={[
-            ["Mood", "Fear and greed in India and the US", "/markets/mood"],
+            ["Mood", "Fear and greed over time, and the news on what you hold", "/markets/mood"],
             ["Is the market dear?", "Price against earnings, ranked against its own past", "/markets/value"],
             ["Who is buying", "Foreign investors and mutual funds, month by month", "/markets/flows"],
             ["Signals", "Every change this month, in plain words, with what it meant before", "/markets/signals"],
             ["Direction", "Each index, check by check", "/markets/direction"],
-            ["News", "Market headlines, and all of them on what you hold", "/markets/news"],
+            ["News", "Market headlines, and the latest on what you hold", "/markets/news"],
           ]}
         />
       </div>
@@ -174,7 +229,37 @@ export const MarketsPage: FC<{
 
 // ── The pages under More ────────────────────────────────────────
 
-export const MoodPage: FC<{ overview: MarketOverview }> = ({ overview }) => {
+/** This week's good and bad news on each holding, the ones with most of either first. */
+const HeldTones: FC<{ tones: readonly { instrumentId: number; label: string; tone: NewsTone }[] }> = ({ tones }) => {
+  const rows = [...tones].sort((a, b) => b.tone.good + b.tone.bad - (a.tone.good + a.tone.bad) || a.label.localeCompare(b.label));
+  return rows.length === 0 ? (
+    <p class="empty">No news this week that changes anything on what you hold.</p>
+  ) : (
+    <ol class="panel rows">
+      {rows.map(({ instrumentId, label, tone: t }) => {
+        const net = t.good - t.bad;
+        const count = toneCount(t);
+        return (
+          <li>
+            <a class="row" href={`/wealth/${instrumentId}#news`}>
+              <span style="min-width:0">
+                <span class="t">{label}</span>
+                <span class="s">{count ?? "not read for good or bad yet"}</span>
+              </span>
+              <span class="r">
+                <span class={net > 0 ? "v gain" : net < 0 ? "v loss" : "v muted"}>{count === null ? "—" : net > 0 ? "Mostly good" : net < 0 ? "Mostly bad" : "Even"}</span>
+              </span>
+            </a>
+          </li>
+        );
+      })}
+    </ol>
+  );
+};
+
+export const MoodPage: FC<{ overview: MarketOverview; history: MoodHistory; tones: Parameters<typeof HeldTones>[0]["tones"] }> = ({ overview, history, tones }) => {
+  const before = moodBefore(history.mmi);
+  const daily = dailySince(history.mmi);
   const get = (k: string): Reading | undefined => overview.readings[k];
   const [vix, vixPct, mmi, up, down, fiiLong] = [get("vix"), get("vix_pct_1y"), get("mmi"), get("stocks_up"), get("stocks_down"), get("fii_index_futures_long")];
   const [usVix, usVixPct, spx] = [get("us_vix"), get("us_vix_pct_1y"), get("spx_vs_125d")];
@@ -185,7 +270,7 @@ export const MoodPage: FC<{ overview: MarketOverview }> = ({ overview }) => {
           <p class="empty">No readings yet.</p>
         ) : (
           <ol class="meters">
-            {mmi ? <Gauge name={<Term k="mmi" />} word={mmiWord(mmi.value)} value={Math.round(mmi.value)} side="/100" share={mmi.value / 100} /> : null}
+            {mmi ? <Gauge name={<Term k="mmi" />} word={[mmiWord(mmi.value), before].filter(Boolean).join(", was ")} value={Math.round(mmi.value)} side="/100" share={mmi.value / 100} /> : null}
             {vix ? <Gauge name={<Term k="vix" />} word={vixPct ? `${vixWord(vix.value, VIX_CALM.india)}, higher than ${Math.round(vixPct.value)}% of the past year` : vixWord(vix.value, VIX_CALM.india)} value={vix.value.toFixed(1)} share={vixPct ? vixPct.value / 100 : undefined} /> : null}
             {up && down ? <Gauge name={<Term k="breadth" />} word={`${WHOLE.format(up.value)} up, ${WHOLE.format(down.value)} down`} value={p0(up.value / (up.value + down.value))} side="up" share={up.value / (up.value + down.value)} /> : null}
             {fiiLong ? <Gauge name={<Term k="fiiLong" />} word="index futures held long" value={p0(fiiLong.value)} side="long" share={fiiLong.value} /> : null}
@@ -200,7 +285,19 @@ export const MoodPage: FC<{ overview: MarketOverview }> = ({ overview }) => {
           </ol>
         </Section>
       ) : null}
+      <Section id="tone" title="News on what you hold" meta={<Term k="newsTone" label="this week" />}>
+        <HeldTones tones={tones} />
+      </Section>
+      <Section id="over-time" title="Over time" meta="higher VIX, more fear">
+        <h3 class="sub">India VIX, past year</h3>
+        <LevelLine points={history.india} label="India VIX, daily closes over the past year" />
+        <h3 class="sub">US VIX, past year</h3>
+        <LevelLine points={history.us} label="US VIX, daily closes over the past year" />
+        <h3 class="sub">Mood index, since Counterfoil reads it daily</h3>
+        <LevelLine points={daily} label="Mood index, day by day" />
+      </Section>
       <Explain>
+        <p>Mood and news tone are background, not signals. After the most fearful days since 1990, US shares rose more than usual a year later, but less often; the calmest days were like any other.</p>
         <p>
           <b>Mood index</b>: Tickertape's fear and greed gauge. <b>VIX</b>: the yearly swing the Nifty's options expect. <b>Breadth</b>: share of NSE stocks that rose. <b>FII futures</b>: share of foreign investors' index futures betting on a rise.
         </p>

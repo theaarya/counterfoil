@@ -1,0 +1,43 @@
+{
+  // Linter only: no formatter, no import sorting. Run with `npm run lint`; warnings fail it too.
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    // "!!" keeps Biome from even opening the real-data folders. The rest is mockups, generated files and an icon.
+    "includes": ["**", "!!imports", "!worker-configuration.d.ts", "!package-lock.json", "!public/icons"]
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "nursery": {
+        // Sees our own async functions and fetch, but not D1 or KV calls: a bare `db.prepare(..).run()` still gets past it.
+        "noFloatingPromises": "error"
+      },
+      "style": {
+        // noUncheckedIndexedAccess is on, so `rows[0]!` after a length check is how this code says "known to be there".
+        "noNonNullAssertion": "off",
+        // Taste only: "a" + b is as clear.
+        "useTemplate": "off"
+      },
+      "complexity": {
+        // Wrong here: dates are compared as text, and Math.min on two dates gives NaN.
+        "useMathMinMax": "off"
+      },
+      "a11y": {
+        // Asks for <fieldset> in place of role="group" on an <svg>, which cannot be done.
+        "useSemanticElements": "off"
+      }
+    }
+  }
+}

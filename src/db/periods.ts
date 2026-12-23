@@ -291,20 +291,24 @@ export async function storePeriodReturns(db: D1Database, asOf: string): Promise<
     periods.flatMap((period) => {
       const from = periodStart(period, asOf, first);
       if (first === null || from >= asOf || (period !== "all" && from < first)) return [];
-      return [db.prepare("INSERT INTO period_returns (as_of, scope_key, period, result) VALUES (?, ?, ?, ?)").bind(asOf, key, period, JSON.stringify({ ...periodResult(lines, from, asOf, price, indices), ...(period === "all" && { path: periodPath(lines, paths.get(key) as string[], price, indices[MAIN_INDEX] as IndexPrice) }) }))];
+      return [db.prepare("INSERT INTO period_returns (as_of, scope_key, period, result) VALUES (?, ?, ?, ?)").bind(asOf, key, period, JSON.stringify({ ...periodResult(lines, from, asOf, price, indices), ...(period === "all" && { path: periodPath(lines, paths.get(key) as string[], price, indices) }) }))];
     }),
   );
   await db.batch([db.prepare("DELETE FROM period_returns"), ...writes]);
   return { rows: writes.length };
 }
 
-/** `path`: the value and the same money in the main index at each month's end; only "since the start" keeps it. */
+/** `path`: the value and the same money in each index fund at each month's end; only "since the start" keeps it. */
 export type StoredPeriod = PeriodResult & { path?: ReturnType<typeof periodPath> };
 export type PeriodTable = { scopeKey: string; period: Period; result: StoredPeriod }[];
 
 export async function periodTable(db: D1Database): Promise<PeriodTable> {
   const { results } = await db.prepare("SELECT scope_key AS scopeKey, period, result FROM period_returns").all<{ scopeKey: string; period: Period; result: string }>();
-  return results.map((r) => ({ ...r, result: JSON.parse(r.result) as StoredPeriod }));
+  return results.map((r) => {
+    const { path, ...result } = JSON.parse(r.result) as StoredPeriod;
+    // A line stored before each fund had its own is drawn again by the next nightly run.
+    return { ...r, result: path?.[0]?.index ? { ...result, path } : result };
+  });
 }
 
 export interface PeriodAsk {
@@ -348,7 +352,7 @@ export async function answerPeriod(db: D1Database, p: Portfolio, ask: PeriodAsk)
   const result = periodResult(lines, from, ask.to, price, indices);
   return {
     result,
-    path: periodPath(lines, dates, price, indices[MAIN_INDEX] as IndexPrice),
+    path: periodPath(lines, dates, price, indices),
     leftOut: result.leftOut.map((id) => p.names.get(id) ?? String(id)),
     seenFrom: p.seenFrom,
     fundedOn: p.fundedOn,

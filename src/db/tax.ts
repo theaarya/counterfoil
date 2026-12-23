@@ -45,13 +45,13 @@ import { categoryLabel, inr } from "../dashboard/format";
 import { flowSql, personLabelSql, sqlList, type PersonLabels } from "./queries";
 
 // Each person's tax position for the Tax page, Home's harvest card and the MCP. Income runs from 1 April to 31 March: what
-// came in so far plus what the rest of the year may bring. It comes from the data (credits tagged Earnings from payers
+// came in so far plus what the rest of the year may bring. It comes from the data (credits tagged Earnings or Salary from payers
 // confirmed as work, credits tagged Interest and Dividends, gains booked from realised_gains) plus what each person types
 // in on the Tax page (income no source reports, old-regime deductions, tax already paid). A minor's income, other than from
 // their own work, is clubbed with the parent who has more. Only the rules in src/analysis/tax.ts are fixed.
 
 /** Tags for money earned (pay, but also rewards, refunds and friends) and for other slab income. */
-const RECEIPT_CATEGORIES = ["Earnings"];
+const RECEIPT_CATEGORIES = ["Earnings", "Salary"];
 const OTHER_INCOME_CATEGORIES = ["Interest", "Dividends"];
 
 export type IncomeBasis = "presumptive_professional" | "salary" | "none";
@@ -119,6 +119,8 @@ export interface PersonTax {
   perMonth: number;
   averagedMonths: number;
   payers: Payer[];
+  /** Whether to ask who pays them for work: never without a kind of income to count it under, and not again once someone is named. */
+  asksPayers: boolean;
   /** Interest and dividends since 1 April, and what the same months brought last year for the rest of this one. */
   otherYtd: number;
   otherAhead: number;
@@ -225,9 +227,9 @@ export interface OtherIn {
   category: string | null;
   amount: number;
 }
-/** "₹5,000 tagged Earnings from 1 payer" */
+/** "₹5,000 tagged Earnings or Salary from 1 payer" */
 export const earningsFrom = (payers: readonly Payer[]) =>
-  `${inr(Math.round(payers.reduce((s, p) => s + p.amount, 0)) * 100)} tagged Earnings from ${payers.length} payer${payers.length === 1 ? "" : "s"}`;
+  `${inr(Math.round(payers.reduce((s, p) => s + p.amount, 0)) * 100)} tagged Earnings or Salary from ${payers.length} payer${payers.length === 1 ? "" : "s"}`;
 const OTHER_IN_SHOWN = 4;
 export const otherInText = (rows: readonly OtherIn[]) => {
   const said = rows.slice(0, OTHER_IN_SHOWN).map((r) => `${inr(Math.round(r.amount) * 100)} ${r.category ? `tagged ${categoryLabel(r.category)}` : "without a tag"}`);
@@ -252,13 +254,27 @@ function leftOutOf(p: { name: string; otherIn: readonly OtherIn[]; basis: Income
   ].filter((x) => x !== null);
 }
 
-const PAYERS = "work_payers";
+export const PAYERS = "work_payers";
 const payerAnswers = z.record(z.string(), z.record(z.string(), z.boolean())).catch({});
-const answersOf = (row: unknown): Record<string, Record<string, boolean>> => {
+export const answersOf = (row: unknown): Record<string, Record<string, boolean>> => {
   const value = (row as { value?: string } | undefined)?.value;
   return value ? payerAnswers.parse(JSON.parse(value)) : {};
 };
 
+/** A credit tagged as money earned, at one owner's share. */
+export interface EarnedRow {
+  id: number;
+  personId: string;
+  date: string;
+  merchant: string | null;
+  narration: string | null;
+  minor: number;
+}
+/** Between two days. */
+export const EARNED_SQL = `SELECT t.id, o.person_id AS personId, t.txn_date AS date, t.merchant, t.narration, t.amount_minor * o.share AS minor
+         FROM bank_txns t JOIN account_owners o ON o.account_id = t.account_id
+         WHERE t.amount_minor > 0 AND t.transfer_group IS NULL AND t.excluded_from_cash_flow = 0 AND t.txn_date BETWEEN ? AND ?
+           AND t.category COLLATE NOCASE IN (${sqlList(RECEIPT_CATEGORIES)})`;
 /** `labels`: how people are named. Give 31 March of a year that has ended for that whole year. */
 export async function taxPosition(db: D1Database, today: string, labels: PersonLabels = "names"): Promise<TaxPosition> {
   const year = taxYearOf(today);
@@ -271,14 +287,7 @@ export async function taxPosition(db: D1Database, today: string, labels: PersonL
       `SELECT id, ${personLabelSql(labels)} AS name, birth_year AS birthYear, birth_month AS birthMonth, tax_regime AS regime, income_basis AS basis, is_parent AS isParent
        FROM people ORDER BY created_at, id`,
     ),
-    db
-      .prepare(
-        `SELECT o.person_id AS personId, t.txn_date AS date, t.merchant, t.narration, t.amount_minor * o.share AS minor
-         FROM bank_txns t JOIN account_owners o ON o.account_id = t.account_id
-         WHERE t.amount_minor > 0 AND t.transfer_group IS NULL AND t.excluded_from_cash_flow = 0 AND t.txn_date BETWEEN ? AND ?
-           AND t.category COLLATE NOCASE IN (${sqlList(RECEIPT_CATEGORIES)})`,
-      )
-      .bind(payFrom, today),
+    db.prepare(EARNED_SQL).bind(payFrom, today),
     db
       .prepare(
         `SELECT o.person_id AS personId, SUM(CASE WHEN t.txn_date >= ?2 THEN t.amount_minor * o.share ELSE 0 END) AS otherYtd,
@@ -338,7 +347,7 @@ export async function taxPosition(db: D1Database, today: string, labels: PersonL
       .bind(year.start, today),
   ])) as [
     D1Result<PersonRow>,
-    D1Result<{ personId: string; date: string; merchant: string | null; narration: string | null; minor: number }>,
+    D1Result<EarnedRow>,
     D1Result<{ personId: string; otherYtd: number; otherAhead: number }>,
     D1Result<{ personId: string; sellTxnId: number; acquiredOn: string; soldOn: string; gainMinor: number; currency: string; kind: string; assetClass: string; instrumentCurrency: string; taxClass: string | null }>,
     D1Result<{ personId: string; instrumentId: number; name: string; acquiredOn: string; quantity: number; costPerUnit: number; currency: string; price: number; fx: number; kind: string; assetClass: string; instrumentCurrency: string; taxClass: string | null }>,
@@ -454,6 +463,7 @@ export async function taxPosition(db: D1Database, today: string, labels: PersonL
       perMonth: coming.perMonth,
       averagedMonths: coming.months,
       payers: [...payers.values()].sort((a, b) => b.amount - a.amount),
+      asksPayers: basis !== "none" && [...payers.values()].some((x) => x.work === null) && !Object.values(answers[p.id] ?? {}).some(Boolean),
       otherYtd,
       otherAhead,
       depositInterest,
@@ -538,6 +548,7 @@ export async function taxPosition(db: D1Database, today: string, labels: PersonL
       perMonth: o.perMonth,
       averagedMonths: o.averagedMonths,
       payers: o.payers,
+      asksPayers: o.asksPayers,
       otherYtd: o.otherYtd,
       otherAhead: o.otherAhead,
       depositInterest: o.depositInterest,

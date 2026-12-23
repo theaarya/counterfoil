@@ -117,7 +117,7 @@ export function payeeFromNarration(narration: string | null): string | null {
   }
   const words = parts
     .join(" ")
-    .split(/[\s*:\-]+/)
+    .split(/[\s*:-]+/)
     .filter((w) => /[a-z]{2}/i.test(w) && !isReference(w) && !NARRATION_CODES.has(w.toUpperCase()));
   return words.length > 0 ? tidyName(words.slice(0, 4).join(" ")) : null;
 }

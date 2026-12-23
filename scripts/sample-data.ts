@@ -13,7 +13,7 @@ import { addDecision } from "../src/db/decisions";
 import { storePeriodReturns } from "../src/db/periods";
 import { addOwnBalance } from "../src/db/portfolio";
 import { addTaxEntry } from "../src/db/tax";
-import { INDEX_FUNDS, seriesKey } from "../src/markets/collect";
+import { INDEX_FUNDS, seriesKey, US_VIX_SERIES, VIX_SERIES } from "../src/markets/collect";
 import { recordDividends } from "../src/valuation/events";
 import { insertRows } from "../src/valuation/backfill";
 import { GOLD_GRAM_INSTRUMENT, rebuildLots, valuePortfolio } from "../src/valuation/run";
@@ -92,6 +92,15 @@ function salaryRows(days: number): Row[] {
     ...monthly(days, 19, "UPI/DR/SAMPLE CAFE/PAY", -480, "food & drinks"),
     ...monthly(days, 24, "NACH DR SAMPLE SIP", -10_000, "investment"),
     { daysAgo: 39, narration: "IMPS CR FROM OWN AC SAMPLE", amount: 10_000, category: "" },
+    // Money with people: one still owes some, one is even, one lent to us. And two payments nobody named.
+    { daysAgo: 44, narration: "UPI/DR/SAMPLE FRIEND/TRIP", amount: -7_500, category: "Lent" },
+    { daysAgo: 33, narration: "UPI/CR/SAMPLE FRIEND/BACK", amount: 4_000, category: "Return" },
+    { daysAgo: 70, narration: "UPI/DR/SAMPLE FLATMATE/RENT", amount: -2_200, category: "Lent" },
+    { daysAgo: 66, narration: "UPI/CR/SAMPLE FLATMATE/RENT", amount: 2_200, category: "Return" },
+    { daysAgo: 88, narration: "UPI/CR/SAMPLE COUSIN/LOAN", amount: 5_000, category: "Borrowed" },
+    { daysAgo: 58, narration: "UPI/DR/SAMPLE COUSIN/LOAN", amount: -1_500, category: "Return" },
+    { daysAgo: 5, narration: "UPI/DR/SAMPLE STALL/PAY", amount: -320, category: "" },
+    { daysAgo: 37, narration: "UPI/DR/SAMPLE STALL/PAY", amount: -280, category: "" },
   ];
 }
 
@@ -186,7 +195,7 @@ export async function seedSampleData(db: D1Database, today: string, statementDay
   await addGoldItem(db, { personId: "parent1", label: "Necklace (sample)", weightG: 25, purity: 22, goldValue: 240_000, making: 20_000, gst: 7_800, acquiredOn: addDays(today, -800) });
   await addGoldItem(db, { personId: "parent2", label: "Coin (sample)", weightG: 5, purity: 24, acquiredOn: addDays(today, -1200) });
   await addDeposit(db, { personId: "parent2", kind: "FD", institution: "Sample Bank", accountNumber: "000000004444", principal: 400_000, ratePct: 7, compounding: "quarterly", startDate: addDays(today, -220), maturityDate: addDays(today, 145) });
-  await addDeposit(db, { personId: "me", kind: "RD", institution: "Sample Co-op Bank", monthlyInstallment: 3_000, ratePct: 6.5, compounding: "quarterly", startDate: addDays(today, -670), maturityDate: addDays(today, 60) });
+  await addDeposit(db, { personId: "parent1", kind: "RD", institution: "Sample Co-op Bank", monthlyInstallment: 3_000, ratePct: 6.5, compounding: "quarterly", startDate: addDays(today, -670), maturityDate: addDays(today, 60) });
   await addIou(db, { personId: "me", counterparty: "Friend A", direction: "lent", principal: 12_000, startDate: addDays(today, -45), dueDate: addDays(today, 20) });
   await addClaim(db, { personId: "me", label: "Travel refund (sample)", expectedAmount: 140, currency: "USD" });
   await addPolicy(db, { insurer: "Sample Health Insurer", kind: "health", planName: "Family floater", policyNumber: "SAMPLE-0000-7777", cover: 800_000, premium: 18_000, premiumFrequency: "yearly", renewalDate: addDays(today, 25), insured: ["me", "parent1", "parent2", "sibling"] });
@@ -202,16 +211,12 @@ export async function seedSampleData(db: D1Database, today: string, statementDay
   await addTaxEntry(db, { personId: "parent2", kind: "advance", amount: 40_000, paidOn: addDays(today, -30) });
   await addTaxEntry(db, { personId: "parent1", kind: "other", amount: 180_000, label: "Interest" });
   await addTaxEntry(db, { personId: "sibling", kind: "other", amount: 12_000, label: "Savings interest" });
-  await db
-    .prepare("INSERT OR IGNORE INTO invoices (invoice_no, invoice_date, person_id, lines_json, amount_minor, currency) VALUES ('SAMPLE-001', ?, 'parent2', ?, 90000, 'USD')")
-    .bind(addDays(today, -10), JSON.stringify([{ description: "Design work (sample)", amount: 900 }]))
-    .run();
 
   // Each row arrived the day it happened, as a nightly sync would have it, not all at once today.
   await db.prepare("UPDATE bank_txns SET created_at = txn_date || 'T02:30:00.000Z'").run();
   await linkOwnTransfers(db);
   await rebuildLots(db);
-  for (let d = HISTORY_DAYS - 1; d >= 0; d--) await valuePortfolio(db, addDays(today, -d));
+  for (let d = HISTORY_DAYS - 1; d >= 0; d--) await valuePortfolio(db, addDays(today, -d), `${addDays(today, -d)}T02:30:00.000Z`);
   return { bankRows: joint.inserted + salary.inserted, trades: tb.inserted + tb2.inserted, valuations: HISTORY_DAYS };
 }
 
@@ -280,7 +285,7 @@ export async function seedSampleViews(db: D1Database, today: string): Promise<vo
   // From the first night the US share is seen, so its weekly buys are there to read.
   for (let d = HISTORY_DAYS - 1; d >= 0; d--) {
     await db.prepare("UPDATE manual_assets SET quantity = ?, cost_minor = ? WHERE instrument_id = ?").bind(1 - Math.floor(d / 7) * 0.05, 4_200_000 - Math.floor(d / 7) * 225_000, us).run();
-    await valuePortfolio(db, addDays(today, -d));
+    await valuePortfolio(db, addDays(today, -d), `${addDays(today, -d)}T02:30:00.000Z`);
   }
 
   await addDecision(db, { subject: "mf:120716", name: "UTI Nifty 50 Index Fund - Direct Plan - Growth", personId: "me", action: "add", amount: 10_000, reason: "Low fee, and it tracks its index closely", changeMind: "The fee going up, or a wide gap to the index", price: 172.4 }, addDays(today, -95));
@@ -301,6 +306,46 @@ export async function seedSampleViews(db: D1Database, today: string): Promise<vo
       ["SEBI tightens rules on how funds report overseas holdings", 4],
     ].map(([title, days], i) => [`ins:${fund}`, "news", title, `https://example.test/${i}`, "Sample Publisher", at(days as number), at(0)]),
     14,
+  );
+  // One fund with a three-year record against its index; the others have none yet.
+  await db.prepare("INSERT OR REPLACE INTO fund_stats (instrument_id, as_of, plan, rolling_3y_beat_share, rolling_windows, down_capture_3y) VALUES (?, ?, 'direct', 0.8, 24, 0.82)").bind(fund, today).run();
+  // A share in the news: read for what each headline means for it, one story run twice, one not read yet.
+  await insertRows(
+    db,
+    "INSERT OR IGNORE INTO news_items (subject, kind, title, url, publisher, published_at, fetched_at, matters, tone, sorted_by) VALUES ",
+    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ([
+      ["Quarterly profit beats estimates on cloud demand", 1, 0.95, 0.92],
+      ["Cloud demand lifts quarterly profit past estimates", 1, 0.93, 0.88],
+      ["Approval won to sell chips in Europe", 2, 0.9, 0.81],
+      ["Regulator opens antitrust probe", 3, 0.91, -0.9],
+      ["Headquarters move to Austin", 4, 0.62, 0.05],
+      ["Is it time to buy more?", 2, 0.06, 0.1],
+      ["New finance chief named", 0, null, null],
+    ] as [string, number, number | null, number | null][]).map(([title, days, matters, tone], i) => [`ins:${us}`, "news", title, `https://example.test/us-${i}`, `Sample Daily ${i}`, at(days), at(0), matters, tone, matters === null ? null : "sample"]),
+    10,
+  );
+  await db.prepare("INSERT OR REPLACE INTO analyst_views (instrument_id, consensus, analysts, buy_share, hold_share, sell_share, target_upside, as_of) VALUES (?, 'Buy', 30, 0.8, 0.15, 0.05, 0.124, ?)").bind(us, today).run();
+  // A year of both VIXes, the mood index daily for nine days and as its source remembers it, and one day's readings.
+  const vix = (level: number, d: number) => Math.round((level + Math.sin(d / 23) * 2.6 + Math.sin(d / 5) * 0.8 + (d > 150 && d < 175 ? 9 - Math.abs(d - 162) * 0.7 : 0)) * 100) / 100;
+  await insertRows(
+    db,
+    "INSERT OR IGNORE INTO series_daily (series, as_of, close, source) VALUES ",
+    "(?, ?, ?, 'sample')",
+    Array.from({ length: 366 }, (_, d) => d).filter((d) => ![0, 6].includes(new Date(`${addDays(today, -d)}T00:00:00Z`).getUTCDay())).flatMap((d) => [[VIX_SERIES, addDays(today, -d), vix(13.4, d)], [US_VIX_SERIES, addDays(today, -d), vix(17.8, d + 9)]]),
+    30,
+  );
+  await insertRows(
+    db,
+    "INSERT OR IGNORE INTO market_daily (as_of, metric, value, source) VALUES ",
+    "(?, ?, ?, 'sample')",
+    [
+      ...[0, 1, 2, 3, 5, 6, 7, 8, 9].map((d) => [addDays(today, -d), "mmi", 56 + Math.round(Math.sin(d / 2) * 60) / 10]),
+      [addDays(today, -31), "mmi", 71.4], [addDays(today, -367), "mmi", 34.8],
+      [today, "vix", vix(13.4, 0)], [today, "vix_pct_1y", 41], [today, "stocks_up", 1480], [today, "stocks_down", 1120], [today, "fii_index_futures_long", 0.31],
+      [today, "us_vix", vix(17.8, 9)], [today, "us_vix_pct_1y", 56], [today, "spx_vs_125d", 0.036],
+    ],
+    30,
   );
   // The daily closes the nightly run keeps for what is held, and for the index beside it.
   await db.batch([

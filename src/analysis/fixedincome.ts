@@ -1,5 +1,5 @@
 // Fixed income rates side by side, before and after each person's tax. Rates come from RBI's and NSI's pages
-// each night (market_daily); this module only names them and applies tax rules. It describes, it doesn't advise.
+// each night (market_daily) and are shown as stated; this module only names them and applies tax rules. It describes, it doesn't advise.
 
 export interface FixedIncomeOption {
   /** market_daily metric holding the rate, in percent. */
@@ -17,6 +17,7 @@ export interface FixedIncomeOption {
 
 /** RBI Floating Rate Savings Bonds 2020 (Taxable) pay the NSC rate plus this, reset each 1 January and 1 July. */
 export const FRSB_SPREAD = 0.35;
+export const FRSB_RESET_MONTHS = ["01", "07"];
 /** DICGC insures deposits up to this per depositor per bank (small finance banks included; NBFC and company FDs are not). */
 export const DICGC_COVER = 500_000;
 
@@ -24,7 +25,7 @@ export const FIXED_INCOME: FixedIncomeOption[] = [
   { metric: "ss_ppf", name: "PPF", meta: "15 years · tax-free", taxFree: true },
   { metric: "ss_ssy", name: "Sukanya Samriddhi", meta: "for a girl under 10 · tax-free", taxFree: true },
   { metric: "ss_scss", name: "Senior Citizens' Savings", meta: "5 years · age 60+", minAge: 60 },
-  { metric: "frsb", name: "RBI Floating Rate Bond", meta: `7 years · NSC + ${FRSB_SPREAD}%` },
+  { metric: "frsb", name: "RBI Floating Rate Bond", meta: "7 years · paid every half-year" },
   { metric: "ss_nsc", name: "NSC", meta: "5 years" },
   { metric: "ss_td_5y", name: "Post office deposit", meta: "5 years" },
   { metric: "ss_td_3y", name: "Post office deposit", meta: "3 years" },
@@ -33,6 +34,7 @@ export const FIXED_INCOME: FixedIncomeOption[] = [
   { metric: "ss_mis", name: "Post office monthly income", meta: "5 years · paid monthly" },
   { metric: "ss_rd_5y", name: "Post office RD", meta: "5 years · monthly deposits" },
   { metric: "bank_fd_high", name: "Bank FD", meta: "over 1 year · range across banks", lowMetric: "bank_fd_low" },
+  { metric: "bank_savings", name: "Savings account", meta: "any time" },
   { metric: "gsec_10y", name: "10-year G-sec", meta: "yield" },
   { metric: "tbill_364d", name: "T-bill", meta: "364 days" },
   { metric: "tbill_91d", name: "T-bill", meta: "91 days" },
@@ -50,10 +52,11 @@ export interface RateRow extends FixedIncomeOption {
   asOf: string;
 }
 
-/** The options with a stored rate, highest first; the floating rate bond follows the NSC rate. */
+/** The options with a stored rate, highest first. The floating rate bond is stored on the days it resets;
+ * before the first of those, it follows the NSC rate. */
 export function rateRows(readings: Record<string, Reading>): RateRow[] {
   const nsc = readings.ss_nsc;
-  const all: Record<string, Reading> = nsc ? { ...readings, frsb: { value: nsc.value + FRSB_SPREAD, asOf: nsc.asOf } } : readings;
+  const all: Record<string, Reading> = nsc ? { frsb: { value: nsc.value + FRSB_SPREAD, asOf: nsc.asOf }, ...readings } : readings;
   return FIXED_INCOME.flatMap((o) => {
     const r = all[o.metric];
     if (!r) return [];

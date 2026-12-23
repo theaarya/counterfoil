@@ -117,7 +117,9 @@ function niceTicks(min: number, max: number): { lo: number; hi: number; ticks: {
   const lo = Math.floor(min / step) * step;
   const hi = Math.max(lo + step, Math.ceil(max / step) * step);
   const unit = UNITS.find((u) => Math.max(Math.abs(lo), Math.abs(hi)) >= u.div) ?? UNITS[UNITS.length - 1]!;
-  const decimals = Math.min(2, Math.max(0, Math.ceil(-Math.log10(step / unit.div) - 1e-9)));
+  // As many decimals as the step itself has, so a line at ₹2.5k isn't called ₹3k.
+  const each = step / unit.div;
+  const decimals = [0, 1].find((d) => Math.abs(each * 10 ** d - Math.round(each * 10 ** d)) < 1e-9) ?? 2;
   const ticks: { v: number; label: string }[] = [];
   for (let v = lo; v <= hi + step / 2; v += step) ticks.push({ v, label: `${v < 0 ? "−" : ""}₹${(Math.abs(v) / unit.div).toFixed(decimals)}${unit.suffix}` });
   return { lo, hi, ticks };
@@ -133,6 +135,7 @@ const HoverPoint: FC<{ x: number; y: number; hitX: number; hitW: number; top: nu
   const tx = r1(Math.min(Math.max(2, p.x - w / 2), p.W - w - 2));
   const ty = r1(p.y - TIP_H - 12 >= 0 ? p.y - TIP_H - 12 : p.y + 12);
   return (
+    // biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a chart point takes focus only so its value is read out.
     <g class="pt" tabindex="0" role="img" aria-label={`${p.label}: ${p.value}`}>
       <rect class="hit" x={r1(p.hitX)} y={0} width={r1(p.hitW)} height={p.bottom} />
       {p.bar ? null : <line class="xh" x1={r1(p.x)} x2={r1(p.x)} y1={p.top} y2={p.bottom} />}
@@ -291,6 +294,35 @@ export const Spark: FC<{ values: readonly number[]; cls?: string }> = ({ values,
   );
 };
 
+// ── Level: a gauge over time, every day drawn, its ends in words ─
+
+const LEVEL = { w: 600, h: 64, pad: 3 };
+
+/** One drawing for every width, so a year of days stays small: the lowest and highest day are named under it, not on hover. */
+export const LevelLine: FC<{ points: readonly { date: string; value: number }[]; label: string }> = ({ points, label }) => {
+  if (points.length < 3) return <p class="empty">Too few readings to draw yet.</p>;
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  const low = points.reduce((a, b) => (b.value < a.value ? b : a));
+  const high = points.reduce((a, b) => (b.value > a.value ? b : a));
+  const span = Math.max(1, daysBetween(first.date, last.date));
+  const y = (v: number) => LEVEL.pad + (1 - (v - low.value) / (high.value - low.value || 1)) * (LEVEL.h - 2 * LEVEL.pad);
+  const d = points.map((p, i) => `${i === 0 ? "M" : "L"}${r1((daysBetween(first.date, p.date) / span) * LEVEL.w)} ${r1(y(p.value))}`).join("");
+  const says = `lowest ${low.value.toFixed(1)} on ${dayMonth(low.date)}, highest ${high.value.toFixed(1)} on ${dayMonth(high.date)}`;
+  return (
+    <figure class="levelline">
+      <svg viewBox={`0 0 ${LEVEL.w} ${LEVEL.h}`} preserveAspectRatio="none" role="img" aria-label={`${label}: ${says}`}>
+        <path d={d} />
+      </svg>
+      <figcaption>
+        <span>{longDate(first.date)}</span>
+        <span>{says}</span>
+        <span>{longDate(last.date)}</span>
+      </figcaption>
+    </figure>
+  );
+};
+
 // ── Price: one holding's own line, with the days it was bought ──
 
 const SIGNS: Record<string, string> = { INR: "₹", USD: "$" };
@@ -347,6 +379,8 @@ export const PriceChart: FC<{ points: { date: string; value: number }[]; buys: r
 // ── Pace: a month's spending so far against a usual month ───────
 
 const PACE_H = 190;
+/** Points that answer on the running total; past this many days every other one does, and the day bars answer for each. */
+const PACE_POINTS = 16;
 const PACE_DAYS = [1, 10, 20, 30];
 
 /** Running totals by day of the month (index 0 is the 1st). `usual` runs to the end of the month. */
@@ -354,13 +388,16 @@ export const PaceChart: FC<{ now: readonly number[]; usual: readonly number[] | 
   if (now.length === 0 || Math.max(...now, ...(usual ?? [])) <= 0) return <p class="empty">The line appears with the month's first payment.</p>;
   const { hi, ticks } = niceTicks(0, Math.max(...now, ...(usual ?? []), 1));
   const days = 31;
+  const read = samplePoints(now.map((v, i) => ({ v, i })), PACE_POINTS);
   const axisY = PACE_H - LINE_PAD.bottom;
   const y = (v: number) => LINE_PAD.top + (1 - v / hi) * (axisY - LINE_PAD.top);
   const draw = (W: number) => {
     const x = (i: number) => LINE_PAD.left + (i / (days - 1)) * (W - LINE_PAD.left - LINE_PAD.right);
     const path = (vs: readonly number[]) => vs.map((v, i) => `${i === 0 ? "M" : "L"}${r1(x(i))} ${r1(y(v))}`).join("");
     const last = now.length - 1;
-    const step = x(1) - x(0);
+    const half = (x(1) - x(0)) / 2;
+    // Each point answers up to halfway to its neighbours, so no day between two of them is silent.
+    const reach = (k: number, to: -1 | 1) => (read[k + to] ? (x(read[k]!.i) + x(read[k + to]!.i)) / 2 : x(read[k]!.i) + to * half);
     return (
       <svg viewBox={`0 0 ${W} ${PACE_H}`} role="group" aria-label={label}>
         {ticks.map((t) => (
@@ -375,16 +412,116 @@ export const PaceChart: FC<{ now: readonly number[]; usual: readonly number[] | 
         {usual ? <path class="line second" d={path(usual)} /> : null}
         <path class="line" d={path(now)} />
         <circle class="end" cx={r1(x(last))} cy={r1(y(now[last] as number))} r="4" />
-        {now.map((v, i) => (
-          <HoverPoint x={x(i)} y={y(v)} hitX={x(i) - step / 2} hitW={step} top={10} bottom={axisY} W={W} value={inr(v)} label={[`by ${i + 1} ${monthName(month)}`, usual ? `usually ${inr(usual[i] ?? 0)}` : null].filter(Boolean).join(" · ")} />
+        {read.map(({ v, i }, k) => (
+          <HoverPoint x={x(i)} y={y(v)} hitX={reach(k, -1)} hitW={reach(k, 1) - reach(k, -1)} top={10} bottom={axisY} W={W} value={inr(v)} label={[`by ${i + 1} ${monthName(month)}`, usual ? `usually ${inr(usual[i] ?? 0)}` : null].filter(Boolean).join(" · ")} />
         ))}
       </svg>
     );
   };
   return (
     <>
-      {usual ? <Legend items={[{ label: "This month", colour: "var(--mark)" }, { label: "A usual month", colour: "var(--text-2)" }]} /> : null}
+      {usual ? <Legend items={[{ label: monthName(month, true), colour: "var(--mark)" }, { label: "A usual month", colour: "var(--text-2)" }]} /> : null}
       <TwoSizes draw={draw} />
+    </>
+  );
+};
+
+// ── Flow: from what came in to what it was spent on ─────────────
+
+export interface FlowNode {
+  label: string;
+  minor: number;
+  colour: string;
+  href?: string;
+  /** Nothing says what it was: drawn hatched, never by colour alone. */
+  unknown?: boolean;
+}
+
+/** Where each column of the drawing stands: sources (wide only), everything, where it went, what it was spent on. */
+const FLOW_AT = { wide: { from: 138, all: 262, to: 408, on: 572 }, phone: { from: null, all: 0, to: 88, on: 236 } };
+const FLOW_BAR = 8;
+/** Height of everything together; a column of many small parts grows past it so that each keeps room for its words. */
+const FLOW_H = 190;
+const FLOW_GAP = 8;
+const FLOW_ROW = 30;
+const FLOW_PAD = 12;
+const FLOW_NAME = 17;
+
+/** `to[0]` is what was spent; `on` are its parts. Both sides add up to `total`, which `all` names where the sources don't fit. */
+export const FlowChart: FC<{ from: FlowNode[]; to: FlowNode[]; on: FlowNode[]; total: number; all: string; label: string }> = ({ from, to, on, total, all, label }) => {
+  const tall = (n: FlowNode) => Math.max(1.5, (n.minor / total) * FLOW_H);
+  const column = (nodes: FlowNode[]) => {
+    let at = 0;
+    const placed = nodes.map((n) => {
+      const h = tall(n);
+      const slot = Math.max(h + FLOW_GAP, FLOW_ROW);
+      const y = at + (slot - h) / 2;
+      at += slot;
+      return { ...n, y, h };
+    });
+    return { placed, height: at };
+  };
+  const columns = [column(from), column(to), column(on)] as const;
+  const H = Math.max(FLOW_H, ...columns.map((c) => c.height)) + 2 * FLOW_PAD;
+  const [sources, sinks, parts] = columns.map((c) => c.placed.map((n) => ({ ...n, y: n.y + (H - c.height) / 2 }))) as [ReturnType<typeof column>["placed"], ReturnType<typeof column>["placed"], ReturnType<typeof column>["placed"]];
+  const top = (H - FLOW_H) / 2;
+  const draw = (W: number) => {
+    const at = W > 500 ? FLOW_AT.wide : FLOW_AT.phone;
+    const ribbon = (x0: number, y0: number, x1: number, y1: number, h: number, colour: string) => {
+      const mid = r1((x0 + x1) / 2);
+      return <path class="flow" style={`--c:${colour}`} d={`M${x0} ${r1(y0)}C${mid} ${r1(y0)} ${mid} ${r1(y1)} ${x1} ${r1(y1)}V${r1(y1 + h)}C${mid} ${r1(y1 + h)} ${mid} ${r1(y0 + h)} ${x0} ${r1(y0 + h)}Z`} />;
+    };
+    const run = (start: number) => {
+      let y = start;
+      // biome-ignore lint/suspicious/noAssignInExpressions: a running total, added up as it is read.
+      return (h: number) => (y += h) - h;
+    };
+    const words = (n: FlowNode & { y: number; h: number }, x: number, end = false) => {
+      const name = n.label.length > FLOW_NAME ? `${n.label.slice(0, FLOW_NAME - 1)}…` : n.label;
+      const said = (
+        <text x={x} y={r1(n.y + n.h / 2 - 2)} text-anchor={end ? "end" : undefined}>
+          <title>{`${n.label}: ${inr(n.minor)}`}</title>
+          <tspan class="fl">{name}</tspan>
+          <tspan class="fa" x={x} dy="14">{`${compactInr(n.minor)} · ${share(n.minor, total)}`}</tspan>
+        </text>
+      );
+      return n.href ? <a href={n.href} data-swap="spending" data-at="payments">{said}</a> : said;
+    };
+    // Named per size: a pattern inside the drawing that isn't shown can't be used by the one that is.
+    const hatch = `flow-unknown-${W}`;
+    const bar = (n: FlowNode & { y: number; h: number }, x: number) => <rect x={x} y={r1(n.y)} width={FLOW_BAR} height={r1(n.h)} rx="2" style={n.unknown ? `fill:url(#${hatch})` : `fill:${n.colour}`} />;
+    const intoAll = run(top);
+    const outOfAll = run(top);
+    const outOfSpent = run(sinks[0]?.y ?? 0);
+    return (
+      <svg viewBox={`0 0 ${W} ${r1(H)}`} role="group" aria-label={label}>
+        <defs>
+          <pattern id={hatch} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="2.2" height="5" style="fill:var(--c0)" />
+          </pattern>
+        </defs>
+        {at.from === null ? null : sources.map((n) => ribbon((at.from as number) + FLOW_BAR, n.y, at.all, intoAll(n.h), n.h, n.colour))}
+        {sinks.map((n) => ribbon(at.all + FLOW_BAR, outOfAll(n.h), at.to, n.y, n.h, n.colour))}
+        {parts.map((n) => ribbon(at.to + FLOW_BAR, outOfSpent(n.h), at.on, n.y, n.h, n.colour))}
+        <rect class="flowall" x={at.all} y={r1(top)} width={FLOW_BAR} height={FLOW_H} rx="2" />
+        {at.from === null ? (
+          <text x={at.all + FLOW_BAR + 7} y={r1(H / 2 - 2)}>
+            <tspan class="fl">{all}</tspan>
+            <tspan class="fa" x={at.all + FLOW_BAR + 7} dy="14">{compactInr(total)}</tspan>
+          </text>
+        ) : (
+          sources.map((n) => [bar(n, at.from as number), words(n, (at.from as number) - 8, true)])
+        )}
+        {sinks.map((n) => [bar(n, at.to), words(n, at.to + FLOW_BAR + 7)])}
+        {parts.map((n) => [bar(n, at.on), words(n, at.on + FLOW_BAR + 7)])}
+      </svg>
+    );
+  };
+  const line = (side: string) => (n: FlowNode) => [side, n.label, inr(n.minor)];
+  return (
+    <>
+      <TwoSizes draw={draw} />
+      <TableView caption={label} head={["", "What", "Amount"]} rows={[...from.map(line("Came from")), ...to.map(line("Went to")), ...on.map(line("Spent on"))]} />
     </>
   );
 };
@@ -408,12 +545,14 @@ const COL_RADIUS = 4;
 
 const stacked = <T extends { valueInrPaise: number }>(parts: T[]) => {
   let from = 0;
+  // biome-ignore lint/suspicious/noAssignInExpressions: a running total, added up as it is read.
   return parts.map((p) => ({ ...p, from, to: (from += p.valueInrPaise) }));
 };
 
-export const ColumnChart: FC<{ columns: Column[]; label: string; head: string }> = ({ columns, label, head }) => {
+/** `upTo`: the scale reaches at least this, so that two charts side by side can be compared. */
+export const ColumnChart: FC<{ columns: Column[]; label: string; head: string; upTo?: number }> = ({ columns, label, head, upTo = 1 }) => {
   if (columns.length === 0) return <p class="empty">No months yet.</p>;
-  const { hi, ticks } = niceTicks(0, Math.max(...columns.map((c) => c.valueInrPaise), 1));
+  const { hi, ticks } = niceTicks(0, Math.max(...columns.map((c) => c.valueInrPaise), upTo));
   const axisY = COL_H - COL_PAD.bottom;
   const y = (v: number) => COL_PAD.top + (1 - v / hi) * (axisY - COL_PAD.top);
   const draw = (W: number) => {

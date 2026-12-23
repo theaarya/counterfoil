@@ -2,22 +2,40 @@ import type { FetchLike, OAuthClientMetadata, OAuthClientProvider, StoredOAuthCl
 import type { McpToolCaller } from "./mcp";
 import { nowIso } from "../lib/dates";
 
-// The Worker as an MCP client of INDmoney. The owner connects it once from /connections
+// The Worker as an MCP client of INDmoney and the brokers. The owner connects each once from /connections
 // (dynamic client registration, PKCE, consent on their site); the nightly collector then refreshes the
 // token on its own. OAuth state lives in D1 (source_connections). Read scopes only.
-// Another MCP source is one more entry in SOURCES, its id in the source_connections check (migrations/),
-// and a pull in src/sources/pull.ts.
+// Another broker is one more entry in SOURCES with what to read from it (src/sources/brokers.ts).
 
 /** The MCP client, loaded only when a source is really talked to: no page needs it. */
 const mcpClient = () => import("./client");
 
+interface Source {
+  label: string;
+  serverUrl: string;
+  /** Read scopes only, where the source has scopes; undefined asks for none. */
+  scope?: string;
+  authMethod: "client_secret_post" | "client_secret_basic" | "none";
+  /** What it brings, for Settings. */
+  brings: string;
+}
+
 export const SOURCES = {
   // market:read: analyst targets, fund details and holdings, news. Both scopes are read-only;
   // INDmoney's third scope, insights:write, lets a client save analyses into INDmoney and is never asked for.
-  indmoney: { label: "INDmoney", serverUrl: "https://mcp.indmoney.com/mcp", scope: "portfolio:read market:read", authMethod: "client_secret_post" },
-} as const;
+  indmoney: { label: "INDmoney", serverUrl: "https://mcp.indmoney.com/mcp", scope: "portfolio:read market:read", authMethod: "client_secret_post", brings: "US shares and dollar cash" },
+  zerodha: { label: "Zerodha", serverUrl: "https://mcp.kite.trade/mcp", authMethod: "none", brings: "Shares, ETFs and Coin funds" },
+  groww: { label: "Groww", serverUrl: "https://mcp.groww.in/mcp/", authMethod: "client_secret_basic", brings: "Shares and ETFs" },
+  upstox: { label: "Upstox", serverUrl: "https://mcp.upstox.com/mcp", authMethod: "none", brings: "Shares, ETFs and funds" },
+  fyers: { label: "Fyers", serverUrl: "https://mcp.fyers.in/mcp", authMethod: "none", brings: "Shares, ETFs and funds" },
+  // Its market_data and trade scopes are never asked for. The market mood is read from Tickertape's site under the plain name.
+  tickertape_portfolio: { label: "Tickertape", serverUrl: "https://mcp.tickertape.in/mcp", scope: "portfolio", authMethod: "none", brings: "Shares and funds from the brokers linked there" },
+} as const satisfies Record<string, Source>;
 export type SourceId = keyof typeof SOURCES;
-export const SOURCE_IDS: readonly SourceId[] = ["indmoney"];
+export const SOURCE_IDS = Object.keys(SOURCES) as readonly SourceId[];
+export type BrokerId = Exclude<SourceId, "indmoney">;
+export const BROKER_IDS = SOURCE_IDS.filter((id): id is BrokerId => id !== "indmoney");
+const sourceOf = (id: SourceId): Source => SOURCES[id];
 
 const CLIENT_INFO = { name: "family-finance", version: "0.1.0" };
 const CLIENT_NAME = "Family finance (personal, read-only)";
@@ -25,6 +43,8 @@ const CLIENT_NAME = "Family finance (personal, read-only)";
 export function isSourceId(value: string): value is SourceId {
   return (SOURCE_IDS as readonly string[]).includes(value);
 }
+
+export const isBrokerId = (value: string): value is BrokerId => isSourceId(value) && value !== "indmoney";
 
 /** The source has no usable token: the owner has to connect it (again) from /connections. */
 export class NeedsConnect extends Error {
@@ -77,7 +97,7 @@ class D1OAuthProvider implements OAuthClientProvider {
   }
 
   get clientMetadata(): OAuthClientMetadata {
-    const { scope, authMethod } = SOURCES[this.source];
+    const { scope, authMethod } = sourceOf(this.source);
     return { client_name: CLIENT_NAME, redirect_uris: [this.row.redirect_url], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: authMethod, scope };
   }
 
@@ -158,16 +178,16 @@ export async function startConnect(db: D1Database, source: SourceId, redirectUrl
       `INSERT INTO source_connections (source, redirect_url) VALUES (?, ?)
        ON CONFLICT (source) DO UPDATE SET
          -- A client registered for other scopes may not be granted these, so it registers again.
-         client_json = CASE WHEN redirect_url = excluded.redirect_url AND json_extract(client_json, '$.scope') = ? THEN client_json END,
+         client_json = CASE WHEN redirect_url = excluded.redirect_url AND json_extract(client_json, '$.scope') IS ? THEN client_json END,
          redirect_url = excluded.redirect_url, tokens_json = NULL, connected_at = NULL, code_verifier = NULL, state = NULL,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
     )
-    .bind(source, redirectUrl, SOURCES[source].scope)
+    .bind(source, redirectUrl, sourceOf(source).scope ?? null)
     .run();
   const provider = await loadProvider(db, source, true);
   if (!provider) throw new Error(`${source}: connection row missing`);
   const { auth } = await mcpClient();
-  const result = await auth(provider, { serverUrl: SOURCES[source].serverUrl, scope: SOURCES[source].scope, fetchFn });
+  const result = await auth(provider, { serverUrl: SOURCES[source].serverUrl, scope: sourceOf(source).scope, fetchFn });
   if (result !== "REDIRECT" || !provider.authorizationUrl) throw new ConnectError(`${SOURCES[source].label} did not ask for a sign-in.`);
   return provider.authorizationUrl;
 }
@@ -193,20 +213,31 @@ export async function finishConnect(
   if (result !== "AUTHORIZED") throw new ConnectError(`${label} did not issue a token. Connect again.`);
 }
 
+/** True for a row of source_connections that was read before and has no sign-in now. */
+export const ENDED_SQL = "(tokens_json IS NULL AND EXISTS (SELECT 1 FROM source_runs r WHERE r.source = source_connections.source AND r.status IN ('ok', 'partial')))";
+
 export interface SourceConnection {
   source: SourceId;
   connectedAt: string | null;
+  /** It was read before, and its sign-in has ended since: the only kind worth a reminder. */
+  ended: boolean;
 }
 
 export async function listConnections(db: D1Database): Promise<SourceConnection[]> {
   const { results } = await db
-    .prepare("SELECT source, connected_at AS connectedAt FROM source_connections WHERE tokens_json IS NOT NULL")
-    .all<{ source: string; connectedAt: string | null }>();
-  const connected = new Map(results.map((r) => [r.source, r.connectedAt]));
-  return SOURCE_IDS.map((source) => ({ source, connectedAt: connected.get(source) ?? null }));
+    .prepare(`SELECT source, CASE WHEN tokens_json IS NOT NULL THEN connected_at END AS connectedAt, ${ENDED_SQL} AS ended FROM source_connections`)
+    .all<{ source: string; connectedAt: string | null; ended: number }>();
+  const known = new Map(results.map((r) => [r.source, r]));
+  return SOURCE_IDS.map((source) => ({ source, connectedAt: known.get(source)?.connectedAt ?? null, ended: known.get(source)?.ended === 1 }));
 }
 
-export type SourceClient = McpToolCaller & { toolNames(): Promise<string[]>; close(): Promise<void> };
+export interface ToolOffered {
+  name: string;
+  /** Inputs it can't be called without. */
+  needs: string[];
+  readOnly: boolean | null;
+}
+export type SourceClient = McpToolCaller & { tools(): Promise<ToolOffered[]>; close(): Promise<void> };
 
 /** An MCP client for the collector. The SDK refreshes an expired token and saves the new one; throws NeedsConnect when there is none. */
 export async function connectSource(db: D1Database, source: SourceId, fetchFn?: FetchLike): Promise<SourceClient> {
@@ -217,7 +248,7 @@ export async function connectSource(db: D1Database, source: SourceId, fetchFn?: 
   await client.connect(new StreamableHTTPClientTransport(new URL(SOURCES[source].serverUrl), { authProvider: provider, fetch: fetchFn }));
   return {
     callTool: (params) => client.callTool(params),
-    toolNames: async () => (await client.listTools()).tools.map((t) => t.name),
+    tools: async () => (await client.listTools()).tools.map((t) => ({ name: t.name, needs: t.inputSchema.required ?? [], readOnly: t.annotations?.readOnlyHint ?? null })),
     close: () => client.close(),
   };
 }

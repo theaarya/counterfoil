@@ -2,8 +2,10 @@
 // thumb in src/dashboard/glossary.tsx . Describes; never forecasts.
 
 import { isIndexFund } from "./advice";
-import type { FundCard, FundOverlap, MarketOverview, SignalRow } from "../db/markets";
+import { toneCount, type NewsTone } from "./news";
+import type { AnalystView, FundCard, FundOverlap, MarketOverview, SignalRow } from "../db/markets";
 import { rateRows } from "./fixedincome";
+import { daysBetween } from "../lib/dates";
 import { overlapWord } from "./overlap";
 
 export type Direction = "up" | "down" | "flat";
@@ -86,6 +88,24 @@ export const VIX_CALM = { india: 12, us: 15 } as const;
 export const mmiWord = (v: number) => (v < 30 ? "extreme fear" : v < 50 ? "fear" : v < 70 ? "greed" : "extreme greed");
 export const vixWord = (v: number, calm: number) => (v < calm ? "calm" : v < 20 ? "normal" : v < 30 ? "nervous" : "fearful");
 
+/** The mood index about a month and a year before its latest reading, where one is kept from around then. */
+export function moodBefore(points: readonly { date: string; value: number }[]): string | null {
+  const last = points.at(-1);
+  if (!last) return null;
+  const around = (from: number, to: number) => points.findLast((p) => daysBetween(p.date, last.date) >= from && daysBetween(p.date, last.date) <= to);
+  const says = ([[around(27, 38), "a month ago"], [around(350, 380), "a year ago"]] as const).flatMap(([p, when]) => (p ? [`${Math.round(p.value)} ${when}`] : []));
+  return says.length > 0 ? says.join(", ") : null;
+}
+
+/** Markets close for at most this many days in a row; a longer gap means days that weren't read. */
+const MOST_CLOSED_DAYS = 6;
+/** The readings since they come daily: older ones with days missing between them would draw a line nobody measured. */
+export function dailySince<T extends { date: string }>(points: readonly T[]): T[] {
+  let from = points.length - 1;
+  while (from > 0 && daysBetween(points[from - 1]!.date, points[from]!.date) <= MOST_CLOSED_DAYS) from--;
+  return points.slice(Math.max(0, from));
+}
+
 /** One line each for trend, mood, money flows, valuation, the US and rates, from whatever readings exist. */
 export function marketReading(o: MarketOverview): ReadingLine[] {
   const get = (k: string) => o.readings[k]?.value;
@@ -152,6 +172,38 @@ export function fundVerdict(f: FundCard, beatTarget: number, downTarget: number)
   const weak = beat !== null && beat < 0.4;
   const text = [record, falls].filter(Boolean).join(" and ");
   return { topic: "Reading", dir: ok ? "up" : weak ? "down" : "flat", text: `${text[0]!.toUpperCase()}${text.slice(1)}${weak ? "; an index fund would likely have done better" : ""}` };
+}
+
+/** An average target this close to the price says nothing either way. */
+const TARGET_FLAT = 0.05;
+
+/**
+ * One holding three ways: what it is worth on its own figures (a fund's record, or analysts' target for a share),
+ * which way its price goes, and what is being said about it. Each says so when there is nothing to read.
+ */
+export function threeViews(h: { record: ReadingLine | null; analysts: Pick<AnalystView, "analysts" | "buyShare" | "targetUpside"> | null; signal: SignalRow | null; tone: NewsTone; kind: string; hasNews: boolean }): ReadingLine[] {
+  const target = h.analysts?.targetUpside ?? null;
+  const fundamental: Omit<ReadingLine, "topic"> = h.record
+    ? { dir: h.record.dir, text: h.record.text.charAt(0).toUpperCase() + h.record.text.slice(1), href: "#scorecard" }
+    : target !== null
+      ? { dir: Math.abs(target) < TARGET_FLAT ? "flat" : target > 0 ? "up" : "down", text: `Analysts' average target is ${pct(target)} ${target >= 0 ? "above" : "below"} the price; targets tend to run high`, href: "#analysts" }
+      : { dir: "flat", text: ["stock", "mf", "etf"].includes(h.kind) ? "No figures for it yet" : "No earnings or record to judge it by" };
+
+  const view = h.signal ? technicalView(h.signal) : null;
+  const technical: Omit<ReadingLine, "topic"> =
+    view && view.checks.length > 0
+      ? { dir: view.dir, text: `${view.label}: ${view.checks.filter((c) => c.bull === true).length} of ${view.checks.length} price checks point up`, href: "#direction" }
+      : { dir: "flat", text: "Too little price history" };
+
+  const news = toneCount(h.tone);
+  const buy = h.analysts?.buyShare ?? null;
+  const said = [news ? `This week's news: ${news}` : h.tone.unread > 0 ? "This week's news isn't read for good or bad yet" : "No news this week that matters", buy === null ? null : `${pct(buy, 0)} of ${h.analysts!.analysts} analysts rate it a buy`].filter(Boolean).join("; ");
+  const net = h.tone.good - h.tone.bad;
+  return [
+    { topic: "Fundamental", ...fundamental },
+    { topic: "Technical", ...technical },
+    { topic: "Sentiment", dir: net > 0 ? "up" : net < 0 ? "down" : "flat", text: said, href: buy !== null ? "#analysts" : h.hasNews ? "#news" : undefined },
+  ];
 }
 
 /** Your holdings' directions, funds against their index and how spread the money is: the top of Wealth. */

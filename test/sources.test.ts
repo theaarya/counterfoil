@@ -73,7 +73,7 @@ describe("connecting a source", () => {
     expect(`${back.origin}${back.pathname}`).toBe(callback("indmoney"));
     await expect(finishConnect(db, "indmoney", { code: back.searchParams.get("code") ?? "", state: "forged" }, fetchFn)).rejects.toThrow(ConnectError);
     await finishConnect(db, "indmoney", { code: back.searchParams.get("code") ?? "", state: back.searchParams.get("state") ?? "", iss: back.searchParams.get("iss") ?? undefined }, fetchFn);
-    expect((await listConnections(db)).map((c) => [c.source, Boolean(c.connectedAt)])).toEqual([["indmoney", true]]);
+    expect((await listConnections(db)).map((c) => [c.source, Boolean(c.connectedAt)])).toContainEqual(["indmoney", true]);
     expect(await db.prepare("SELECT state, code_verifier FROM source_connections").first()).toEqual({ state: null, code_verifier: null });
 
     const mcp = await connectSource(db, "indmoney", fetchFn);
@@ -92,7 +92,7 @@ describe("connecting a source", () => {
 
     await setTokens(db, "indmoney", { ...after, access_token: "expired", refresh_token: "revoked" });
     const [outcome] = await pullIndmoney(db, AS_OF, fetchFn);
-    expect(outcome).toMatchObject({ source: "indmoney", ok: false, detail: expect.stringMatching(/reconnect INDmoney/) });
+    expect(outcome).toMatchObject({ source: "indmoney", ok: false, detail: expect.stringMatching(/sign in to INDmoney again/) });
   });
 
   it("connects a source that issues a client secret", async () => {
@@ -113,7 +113,7 @@ describe("connecting a source", () => {
     const state = url.searchParams.get("state") ?? "";
     await expect(finishConnect(db, "indmoney", { state, error: "access_denied" }, fetchFn)).rejects.toThrow(/did not connect \(access_denied\)/);
     await expect(finishConnect(db, "indmoney", { state, code: "x" }, fetchFn)).rejects.toThrow(/expired or was already used/);
-    expect(await pullIndmoney(db, AS_OF, fetchFn)).toEqual([{ source: "indmoney", ok: true, rows: 0, skipped: true, detail: "not connected: connect INDmoney under Data" }]);
+    expect(await pullIndmoney(db, AS_OF, fetchFn)).toEqual([{ source: "indmoney", ok: true, rows: 0, skipped: true, detail: "not connected: connect INDmoney in Settings" }]);
     // A pull on an empty D1 creates the owner row its writes point at.
     expect(await db.prepare("SELECT id, display_name AS name, first_name AS first FROM people ORDER BY id").all().then((r) => r.results)).toEqual([
       { id: "me", name: "Me", first: null },

@@ -62,6 +62,12 @@ export const TERMS = {
     how: "Price ÷ price a year ago − 1.",
   },
   // Mood
+  newsTone: {
+    name: "Good or bad news",
+    what: "Whether what a headline reports helps or hurts the business or fund it names.",
+    read: "Background only: in a large US study one day's news moved prices for a day or two. It says nothing about the price already paid.",
+    how: "Google's decision model reads each headline once. Good or bad only when it is clearly more likely than the other; a story several papers ran counts once.",
+  },
   mmi: {
     name: "Mood index",
     what: "Tickertape's fear and greed gauge for Indian shares, 0 to 100.",
@@ -259,17 +265,35 @@ export const TERMS = {
     read: "Nothing you did: no money came in or went out for this.",
     how: "Units held then × the change in price, and in the rupee rate for US stocks.",
   },
+  settling: {
+    name: "Buys and sales on their way",
+    what: "Money that left the bank for units that aren't here yet, or units that came for money that left earlier.",
+    read: "Below zero while a buy is on its way, above it the day the units arrive. Over a week the two nearly cancel out.",
+    how: "What units that came or went are worth, with a broker's wallet and a new deposit − the money paid for them + the money back from sales.",
+  },
+  loansBack: {
+    name: "Loans and refunds",
+    what: "Money lent, borrowed, paid back or refunded. It is neither earned nor spent.",
+    read: "Paying back a loan lowers what is in the bank. Counterfoil counts the loan itself only if it is under Wealth, Other assets.",
+    how: "What came in − what went out, tagged Lent, Borrowed, Return or Refund, and the part of a payment its source says was refunded or split.",
+  },
+  ownElsewhere: {
+    name: "Own money outside Counterfoil",
+    what: "Money moved to or from an account of yours that Counterfoil doesn't have, such as the bank's own sweep deposit.",
+    read: "Nothing was gained or lost: only the part Counterfoil can see changed.",
+    how: "Moves between own accounts that came in − those that went out. A move between two accounts Counterfoil has comes to nothing.",
+  },
   otherChange: {
     name: "Everything else",
-    what: "The rest of the change: money borrowed, lent or paid back, refunds, gold at home, deposit interest, money on its way into an investment, or an account added or corrected.",
-    read: "Usually small. A large figure is almost always a loan, a repayment or an account that was just linked.",
-    how: "Net worth's change − prices − money in + money out.",
+    what: "What none of the lines above explains: gold at home, deposit interest, old bank rows that arrived late, or an account added or corrected.",
+    read: "Usually nothing. A large figure is almost always an account that was just linked.",
+    how: "Net worth's change − every other line.",
   },
   usualMonth: {
     name: "Usual month",
     what: "What a normal month looks like, to hold this month against.",
     read: "This month is only part way through, so its figures should sit below these until the end.",
-    how: "The average of the last full months, three at most.",
+    how: "The middle one of the last 6 full months, so a month with a big trip or a yearly premium doesn't change it.",
   },
   leftOver: {
     name: "Left over",

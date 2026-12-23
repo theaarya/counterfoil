@@ -1,4 +1,5 @@
 import { parseCsv, stripBom } from "../lib/csv";
+import { findColumns, heading } from "./table";
 import { istLocalToUtcIso } from "../lib/dates";
 
 // Zerodha Console tradebook export (equity and MF segments share the header).
@@ -17,7 +18,7 @@ export interface ZerodhaTrade {
   series: string;
   side: "buy" | "sell";
   tradeDate: string;
-  executedAt: string;
+  executedAt: string | null;
   quantity: number;
   price: number;
   /** quantity × price in paise. */
@@ -28,14 +29,22 @@ export interface ZerodhaTrade {
 }
 
 export function parseZerodhaTradebook(csvText: string): ZerodhaTrade[] {
-  const [header, ...rows] = parseCsv(stripBom(csvText));
+  return parseZerodhaGrid(parseCsv(stripBom(csvText)));
+}
+
+/** True for Zerodha's own tradebook, as CSV or as the .xlsx with account lines above the headings. */
+export const isZerodhaTradebook = (grid: string[][]) => findColumns(grid, { time: /^order execution time$/, order: /^order id$/ }, ["time", "order"]) !== null;
+
+export function parseZerodhaGrid(grid: string[][]): ZerodhaTrade[] {
+  const start = findColumns(grid, { isin: /^isin$/, date: /^trade date$/ }, ["isin", "date"])?.row ?? 0;
+  const [header, ...rows] = grid.slice(start);
   if (!header) return [];
-  const index = new Map(header.map((name, i) => [name.trim().toLowerCase(), i]));
+  const index = new Map(header.map((name, i) => [heading(name).replaceAll(" ", "_"), i]));
   const missing = TRADEBOOK_COLUMNS.filter((column) => !index.has(column));
   if (missing.length > 0) throw new Error(`Not a Zerodha tradebook: missing ${missing.join(", ")}`);
   const cell = (row: string[], column: TradebookColumn) => (row[index.get(column) as number] ?? "").trim();
 
-  return rows.map((row, i) => {
+  return rows.filter((row) => row.some((c) => c !== "")).map((row, i) => {
     const segment = cell(row, "segment");
     const side = cell(row, "trade_type").toLowerCase();
     const quantity = Number(cell(row, "quantity"));

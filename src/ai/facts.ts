@@ -210,7 +210,7 @@ export function askSheet(portfolio: FactSheet, market: FactSheet, holdings: read
   const { now, usual } = money;
   if (now.earned > 0) s.add(`Money · This month so far: ${share(now.spent, now.earned)} of what came in was spent and ${share(now.invested, now.earned)} invested`);
   else s.add("Money · Nothing has come in yet this month");
-  if (usual && usual.earned > 0) s.add(`Money · Usual month (average of the last ${money.usualMonths}): ${share(usual.spent, usual.earned)} of what came in was spent, ${share(usual.invested, usual.earned)} invested, ${share(usual.left, usual.earned)} left over`);
+  if (usual && usual.earned > 0) s.add(`Money · Usual month (the middle one of the last ${money.usualMonths}): ${share(usual.spent, usual.earned)} of what came in was spent, ${share(usual.invested, usual.earned)} invested, ${share(usual.left, usual.earned)} left over`);
   if (usual && usual.spent > 0) {
     s.add(`Money · Spending so far this month is ${share(now.spent, usual.spent)} of a whole usual month's`);
     const named = new Map<string, number>();
@@ -218,8 +218,8 @@ export function askSheet(portfolio: FactSheet, market: FactSheet, holdings: read
       const name = c.category === UNTAGGED ? "No category" : SHARED_CATEGORIES.has(c.category.toLowerCase()) ? c.category : "Other";
       named.set(name, (named.get(name) ?? 0) + c.usual);
     }
-    const top = [...named].sort((a, b) => b[1] - a[1]).slice(0, CATEGORIES_SHOWN);
-    s.add(`Money · Largest spending in a usual month: ${top.map(([name, x]) => `${name} ${share(x, usual.spent)}`).join(", ")}`);
+    const top = [...named].filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1]).slice(0, CATEGORIES_SHOWN);
+    if (top.length > 0) s.add(`Money · Largest spending in a usual month: ${top.map(([name, x]) => `${name} ${share(x, usual.spent)}`).join(", ")}`);
     const untagged = named.get("No category") ?? 0;
     if (untagged > 0) s.add(`Missing · ${share(untagged, usual.spent)} of a usual month's spending has no tag`);
   }
@@ -236,6 +236,6 @@ export function askSheet(portfolio: FactSheet, market: FactSheet, holdings: read
   for (const f of portfolio.facts) s.add(`Investments · ${f.text}`);
   for (const f of market.facts) s.add(`Market · ${f.text}`);
   for (const h of holdings) for (const f of h.facts) if (f.id.startsWith("f")) s.add(`${nameOf(h)} · ${f.text}`);
-  for (const h of holdings) for (const f of h.facts.filter((x) => x.id.startsWith("n")).slice(0, 2)) s.headline({ subject: h.subject, kind: "news", title: f.text, url: "", publisher: null, publishedAt: "", matters: 1, topic: null, more: 0 });
+  for (const h of holdings) for (const f of h.facts.filter((x) => x.id.startsWith("n")).slice(0, 2)) s.headline({ subject: h.subject, kind: "news", title: f.text, url: "", publisher: null, publishedAt: "", matters: 1, tone: null, topic: null, more: 0 });
   return s.done("ask", "The family's money: what comes in and goes out, investments and the market");
 }

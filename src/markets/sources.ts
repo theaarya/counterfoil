@@ -1,3 +1,4 @@
+import { FRSB_RESET_MONTHS } from "../analysis/fixedincome";
 import { fetchText, BROWSER_USER_AGENT, CLIENT_USER_AGENT, type Fetcher } from "../prices/sources";
 
 // Keyless market sources for the Markets page, signals and news. Each was fetched from a
@@ -293,6 +294,8 @@ export interface SmallSavingsRates {
   /** First day of the quarter the rates are for. */
   quarterStart: string;
   rates: { metric: string; rate: number }[];
+  /** The NSC rate RBI's floating rate bond goes by: the one of the last quarter it resets in. */
+  bondNsc: { quarterStart: string; rate: number } | null;
 }
 
 const FY_QUARTER_MONTHS = ["04", "07", "10", "01"];
@@ -303,20 +306,23 @@ export function parseNsiRates(html: string): SmallSavingsRates {
   const table = at < 0 ? "" : (/<table[\s\S]*?<\/table>/i.exec(html.slice(at))?.[0] ?? "");
   const rows = [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map((m) => [...(m[1] as string).matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) => cellText(c[1] as string)));
   const years = (rows[0] ?? []).map((c) => /^(\d{4})\s*-\s*\d{4}$/.exec(c)?.[1]).filter((y): y is string => y !== undefined);
-  let column: number | null = null;
-  const rates: { metric: string; rate: number }[] = [];
+  const found: { metric: string; values: number[]; last: number }[] = [];
+  let bondNsc: SmallSavingsRates["bondNsc"] = null;
+  const startOf = (at: number) => `${Number(years[Math.floor(at / 4)]) + (at % 4 === 3 ? 1 : 0)}-${FY_QUARTER_MONTHS[at % 4]}-01`;
   for (const cells of rows.slice(2)) {
     const metric = SMALL_SAVINGS.find((s) => s.label.test(cells[0] ?? ""))?.metric;
     const values = cells.slice(1).map((c) => Number.parseFloat(c));
     const last = values.findLastIndex((v) => Number.isFinite(v));
     if (!metric || last < 0) continue;
-    column ??= last;
-    rates.push({ metric, rate: values[last] as number });
+    found.push({ metric, values, last });
+    const reset = metric === "ss_nsc" ? values.findLastIndex((v, i) => Number.isFinite(v) && FRSB_RESET_MONTHS.includes(FY_QUARTER_MONTHS[i % 4] as string)) : -1;
+    if (reset >= 0) bondNsc = { quarterStart: startOf(reset), rate: values[reset] as number };
   }
-  const fy = column === null ? undefined : years[Math.floor(column / 4)];
-  if (column === null || !fy || rates.length < SMALL_SAVINGS.length - 2) throw new Error("NSI: small savings table not found");
-  const quarter = column % 4;
-  return { quarterStart: `${Number(fy) + (quarter === 3 ? 1 : 0)}-${FY_QUARTER_MONTHS[quarter]}-01`, rates };
+  // A scheme whose cell for the newest quarter is still empty is left out: its older rate isn't this quarter's.
+  const column = found.length > 0 ? Math.max(...found.map((f) => f.last)) : null;
+  const rates = found.filter((f) => f.last === column).map((f) => ({ metric: f.metric, rate: f.values[f.last] as number }));
+  if (column === null || !years[Math.floor(column / 4)] || rates.length < SMALL_SAVINGS.length - 2) throw new Error("NSI: small savings table not found");
+  return { quarterStart: startOf(column), rates, bondNsc };
 }
 
 /** Capital Friends' open mutual fund data (CC BY 4.0): every scheme's holdings from the fund houses' monthly disclosures. */
@@ -397,6 +403,16 @@ export function parseMmi(json: unknown): { date: string; value: number } {
   const value = num(d?.currentValue ?? d?.indicator);
   if (!d?.date || value === null) throw new Error("MMI: no value");
   return { date: d.date.slice(0, 10), value };
+}
+
+/** The earlier readings it names beside today's: the day before, a week, a month and a year ago. */
+export function parseMmiPast(json: unknown): { date: string; value: number }[] {
+  const d = (json as { data?: Record<string, { date?: string; indicator?: number } | undefined> }).data ?? {};
+  return ["lastDay", "lastWeek", "lastMonth", "lastYear"].flatMap((k) => {
+    const value = num(d[k]?.indicator);
+    const date = d[k]?.date;
+    return date && value !== null ? [{ date: date.slice(0, 10), value }] : [];
+  });
 }
 
 export interface FeedItem {

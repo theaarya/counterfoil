@@ -1,3 +1,4 @@
+import { nseLists, nseSymbolIn } from "../prices/nse";
 import {
   assetClassForCategory,
   BROWSER_USER_AGENT,
@@ -71,6 +72,30 @@ export async function resolveMfSchemes(db: D1Database, fetcher: Fetcher): Promis
     return { source: "amfi", ok: missing === 0, rows: updates.length, ...(missing > 0 && { detail: `${missing} ISIN(s) not in NAVAll` }) };
   } catch (error) {
     return { source: "amfi", ok: false, rows: 0, detail: errorText(error) };
+  }
+}
+
+/** A statement names a share by its ISIN and the company alone; the NSE's own lists give the symbol its price is found by. */
+export async function resolveTickers(db: D1Database, fetcher: Fetcher): Promise<StepOutcome> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, isin FROM instruments WHERE kind IN ('stock', 'etf') AND ticker IS NULL AND currency = 'INR' AND asset_class <> 'debt' AND isin LIKE 'IN%'
+         AND (id IN (SELECT instrument_id FROM lots) OR id IN (SELECT instrument_id FROM manual_assets WHERE kind = 'fixed_holding' AND status = 'active'))`,
+    )
+    .all<{ id: number; isin: string }>();
+  if (results.length === 0) return { source: "nse_symbols", ok: true, rows: 0, detail: "nothing to look up" };
+  try {
+    const lists = await nseLists(fetcher);
+    const found = results.flatMap((r) => {
+      const symbol = nseSymbolIn(lists, r.isin);
+      return symbol ? [{ id: r.id, symbol }] : [];
+    });
+    if (found.length > 0) await db.batch(found.map((f) => db.prepare("UPDATE instruments SET symbol = ?, ticker = ? WHERE id = ?").bind(f.symbol, `${f.symbol}.NS`, f.id)));
+    const missing = results.length - found.length;
+    // Not on the NSE (listed on the BSE alone, or not listed): the price its statement gave stays.
+    return { source: "nse_symbols", ok: true, rows: found.length, ...(missing > 0 && { detail: `${missing} not on the NSE keep the price their statement gave` }) };
+  } catch (error) {
+    return { source: "nse_symbols", ok: false, rows: 0, detail: errorText(error) };
   }
 }
 

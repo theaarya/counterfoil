@@ -1,3 +1,4 @@
+import { nowIso } from "../lib/dates";
 import { resolveReviewItemsStatement, reviewItemStatement } from "../db/ingest";
 import { aggregateNetWorth, personKey, TOTAL_KEY, type Owner, type ValuedItem } from "./aggregate";
 import { depositValueMinor, type Compounding } from "./deposits";
@@ -127,7 +128,8 @@ export interface ValuationSummary {
   netWorthInrPaise: number;
 }
 
-export async function valuePortfolio(db: D1Database, asOf: string): Promise<ValuationSummary> {
+/** `readAt`: bank rows saved up to then are in tonight's balances. */
+export async function valuePortfolio(db: D1Database, asOf: string, readAt = nowIso()): Promise<ValuationSummary> {
   const [owners, accounts, instruments, lots, fixed, prices, lastTrades, fxRows, txns, covered, splits] = await readAll<[
     { accountId: string; personId: string; share: number },
     { id: string; kind: string; platform: string; currency: string; source: string },
@@ -323,6 +325,10 @@ export async function valuePortfolio(db: D1Database, asOf: string): Promise<Valu
     ...carryForward,
     db.prepare("DELETE FROM net_worth_daily WHERE as_of = ?").bind(asOf),
     db.prepare("DELETE FROM returns WHERE as_of = ?").bind(asOf),
+    db.prepare("DELETE FROM seen_nights WHERE as_of = ?").bind(asOf),
+    ...netWorth
+      .filter((r) => r.dimension === "total" || r.dimension === "person")
+      .map((r) => db.prepare("INSERT INTO seen_nights (as_of, scope_key, value_inr_paise, read_at) VALUES (?, ?, ?, ?)").bind(asOf, r.key, r.valueInrPaise, readAt)),
     ...netWorth.map((r) =>
       db.prepare("INSERT INTO net_worth_daily (as_of, dimension, dim_key, value_inr_paise) VALUES (?, ?, ?, ?)").bind(asOf, r.dimension, r.key, r.valueInrPaise),
     ),

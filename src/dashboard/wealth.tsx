@@ -1,21 +1,23 @@
 import type { Child, FC } from "hono/jsx";
 import { plainName } from "../ai/questions";
+import type { Mix } from "../analysis/advice";
 import type { CheckedHolding } from "../analysis/checks";
+import { todoOf, type Question } from "../analysis/decide";
 import { DICGC_COVER, rateRows, type Reading } from "../analysis/fixedincome";
 import type { Sip } from "../analysis/sips";
 import type { SaleTax } from "../analysis/tax";
 import type { FundCard, FundOverlap } from "../db/markets";
-import { MAIN_INDEX, PERIODS, type Period, type PeriodTable } from "../db/periods";
+import type { PeriodTable, StoredPeriod } from "../db/periods";
 import type { TradeForm } from "../db/portfolio";
 import { STALE_PRICE_DAYS, type AssetsView, type NetWorthSnapshot, type ReturnRow, type TradeRow } from "../db/queries";
 import type { Watched } from "../db/watching";
 import { daysBetween } from "../lib/dates";
-import { VerdictLine } from "./advice";
-import { Ico, LineChart, PriceChart, Spark } from "./charts";
+import { MixForm, VerdictLine } from "./advice";
+import { Ico, PriceChart, Spark } from "./charts";
 import { changeTone, compactInr, dayMonth, inr, longDate, pct, share, shortMonthYear, signedInr, unitPrice, units } from "./format";
-import { Bars, Dots, More, MoreList, SplitBar } from "./parts";
+import { Bars, More, MoreList, SplitBar } from "./parts";
 import { classColour, ReturnsRecon, personReturnRows, returnRowsBy, Section, Split, type Position } from "./pages";
-import { TradeForms, WealthTabs } from "./portfolio";
+import { Behind, drawnFund, RatesTable, SameLine, TradeForms, WealthTabs } from "./portfolio";
 import { FundScorecard, OverlapSections } from "./research";
 import { Table } from "./taxsheet";
 
@@ -93,11 +95,54 @@ export interface HoldingsList {
   total: number;
 }
 
+const ToDo: FC<{ holding: CheckedHolding }> = ({ holding }) => {
+  const { asks, says } = todoOf(holding);
+  return <span class={`wants ${asks}`}>{says}</span>;
+};
+
+/** The five questions at the top of Wealth. `mix` is the family's split now, for the target under the first one. */
+export interface Decisions {
+  questions: readonly Question[];
+  mix: Mix;
+  target: Mix | null;
+}
+
+const Decide: FC<Decisions> = ({ questions, mix, target }) => {
+  const asking = questions.filter((q) => q.asks !== "none").length;
+  return (
+    <section class="sec c12" id="decide">
+      <header>
+        <h2>What asks for a decision</h2>
+        <span class="muted sm">{asking === 0 ? "nothing now" : `${asking} of ${questions.length}`}</span>
+      </header>
+      <ul class="ask5">
+        {questions.map((q) => (
+          <li class={q.asks}>
+            <div>
+              <b>{q.ask}</b>
+              <small>{q.why}</small>
+            </div>
+            <span class="ans">{q.answer}</span>
+            {q.key === "new" ? (
+              <details>
+                <summary>{target ? "Your target" : "Set it"}</summary>
+                <MixForm mix={mix} target={target} back="wealth" />
+              </details>
+            ) : q.asks === "none" ? null : (
+              <a href={q.instrumentId === undefined ? "#holdings" : `/wealth/${q.instrumentId}${q.key === "news" ? "#news" : ""}`}>{q.key === "news" ? "Read" : "See"}</a>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
+
 const HoldingsSection: FC<HoldingsList & { title?: string }> = ({ positions: list, checked, year, returns, asOf, total, title = "Holdings" }) => (
   <section class="sec c12" id="holdings">
     <header>
       <h2>{title}</h2>
-      {list.length > 0 ? <span class="muted sm">tap one for its price and five checks</span> : null}
+      {list.length > 0 ? <span class="muted sm">tap one for its price and checks</span> : null}
     </header>
     {list.length === 0 ? (
       <p class="empty">No investments here yet.</p>
@@ -108,7 +153,7 @@ const HoldingsSection: FC<HoldingsList & { title?: string }> = ({ positions: lis
           <span class="x">1 year</span>
           <span class="num">Gain</span>
           <span class="num">Invested / now</span>
-          <span class="x num">Checks</span>
+          <span class="wants">To do</span>
         </div>
         {list.map((p) => {
           const c = checked.get(p.instrumentId);
@@ -136,7 +181,7 @@ const HoldingsSection: FC<HoldingsList & { title?: string }> = ({ positions: lis
                   <small class="fig">{inr(p.costInrPaise)}</small>
                   <b class="fig">{inr(p.valueInrPaise)}</b>
                 </span>
-                <span class="x num">{c ? <Dots checks={c.checks.list} /> : null}</span>
+                {c ? <ToDo holding={c} /> : <span class="wants none" />}
               </summary>
               <div class="drop" data-into>
                 <p class="muted">
@@ -146,42 +191,28 @@ const HoldingsSection: FC<HoldingsList & { title?: string }> = ({ positions: lis
             </details>
           );
         })}
-        <p class="note">Green marks are checks that pass, amber squares ones worth a look, rings don't apply. They describe the past; none of them says what a price will do.</p>
+        <p class="note">A holding asks for something only when it costs too much, is over your own limit, trails its index or has news against it. A falling price never does.</p>
       </div>
     )}
   </section>
 );
 
-/** A year or more as a yearly rate, less as what it made in all. */
-const YEAR_DAYS = 365;
-const rateIn = (r: { yearly: number | null; overPeriod: number | null } | undefined, days: number) => (r ? (days >= YEAR_DAYS ? r.yearly : r.overPeriod) : null);
-
-const IndexBars: FC<{ table: PeriodTable; scope: string }> = ({ table, scope }) => {
-  const rows = (["ytd", "1y", "3y"] as Period[]).flatMap((period) => table.filter((t) => t.scopeKey === scope && t.period === period));
-  const all = table.find((t) => t.scopeKey === scope && t.period === "all")?.result;
-  const same = all?.index[MAIN_INDEX];
-  if (!all || !same || rows.length === 0) return <p class="empty">Worked out in the next nightly run (8 am).</p>;
-  const ahead = all.endPaise - same.endPaise;
+/** The line beside one fund, and a tap for each of the others (the layout's script swaps just this). */
+export const SamePicture: FC<{ result: StoredPeriod | undefined; chosen: string }> = ({ result, chosen: asked }) => {
+  const chosen = drawnFund(result, asked);
   return (
-    <>
-      <p class="mid">
-        <span class="fig">{inr(Math.abs(ahead))}</span> <small>{ahead < 0 ? "behind" : "ahead"}</small>
-      </p>
-      <Bars
-        rows={rows.flatMap(({ period, result }) => {
-          const you = rateIn(result, result.days);
-          const index = rateIn(result.index[MAIN_INDEX], result.days);
-          return [
-            { head: PERIODS[period], label: "You", value: you, text: you === null ? "—" : pct(you, true), own: true },
-            { label: MAIN_INDEX, value: index, text: index === null ? "—" : pct(index, true) },
-          ];
-        })}
-      />
-      <p class="note">
-        {`Against the same money, on the same days, in a ${MAIN_INDEX} fund since ${longDate(all.from)}.`}
-        {all.leftOut.length > 0 ? ` ${all.leftOut.length} holding${all.leftOut.length === 1 ? "" : "s"} without buy dates left out of both.` : ""}
-      </p>
-    </>
+  <div id="same">
+    {result ? (
+      <div class="fchips">
+        {Object.keys(result.index).map((name) => (
+          <a class="fchip" href={`/wealth?vs=${encodeURIComponent(name)}#same`} data-swap="same" aria-current={name === chosen ? "true" : undefined}>
+            {name}
+          </a>
+        ))}
+      </div>
+    ) : null}
+    <SameLine path={result?.path ?? []} chosen={chosen} />
+  </div>
   );
 };
 
@@ -196,12 +227,11 @@ export interface PartOf {
 /** Under a rupee apart, two sums differ only by rounding. */
 const ROUNDING_PAISE = 100;
 
-export const InvestmentsPage: FC<HoldingsList & { table: PeriodTable; scope: string; read: Child; part: PartOf | null }> = ({ table, scope, read, part, ...held }) => {
+export const InvestmentsPage: FC<HoldingsList & { table: PeriodTable; scope: string; vs: string; decisions: Decisions; read: Child; part: PartOf | null }> = ({ table, scope, vs, decisions, read, part, ...held }) => {
   const { positions: list, asOf, total } = held;
   const value = list.reduce((s, p) => s + p.valueInrPaise, 0);
   const cost = list.reduce((s, p) => s + p.costInrPaise, 0);
   const all = table.find((t) => t.scopeKey === scope && t.period === "all")?.result;
-  const path = all?.path ?? [];
   const head = (
     <>
       <p class="total fig">{inr(value)}</p>
@@ -245,25 +275,16 @@ export const InvestmentsPage: FC<HoldingsList & { table: PeriodTable; scope: str
             <span class="muted sm">{`as of ${dayMonth(asOf)}`}</span>
           </header>
           {head}
-          {path.length > 2 ? (
-            <div class="chart">
-              <LineChart
-                points={path.map((p) => ({ date: p.date, valueInrPaise: p.paise }))}
-                name="You"
-                compare={{ label: `Same money in ${MAIN_INDEX}`, values: path.map((p) => p.indexPaise) }}
-                label={`Your investments beside the same money in a ${MAIN_INDEX} fund`}
-              />
-            </div>
-          ) : (
-            <p class="empty">The line beside the index is drawn after the next nightly run (8 am).</p>
-          )}
+          <SamePicture result={all} chosen={vs} />
         </section>
         <section class="sec c4">
           <header>
             <h2>Against the index</h2>
           </header>
-          <IndexBars table={table} scope={scope} />
+          <Behind table={table} scope={scope} />
+          <RatesTable table={table} scope={scope} />
         </section>
+        {list.length > 0 ? <Decide {...decisions} /> : null}
         {read ? <div class="c12 stack">{read}</div> : null}
         <SizeMap list={list} total={total} />
         <HoldingsSection {...held} />
@@ -459,7 +480,7 @@ export const WatchingSection: FC<{ list: readonly Watched[] }> = ({ list }) => (
             <a class="link" href={checkHref(w.subject)}>{plainName(w.name)}</a>
             <form method="post" action="/wealth/watching">
               <input type="hidden" name="subject" value={w.subject} />
-              <button class="ghost" name="off" value="1" aria-label={`Stop watching ${w.name}`}>Stop watching</button>
+              <button type="submit" class="ghost" name="off" value="1" aria-label={`Stop watching ${w.name}`}>Stop watching</button>
             </form>
           </li>
         ))}
@@ -472,7 +493,7 @@ export const WatchForm: FC<{ subject: string; name: string; watched: boolean }> 
   <form method="post" action="/wealth/watching">
     <input type="hidden" name="subject" value={subject} />
     <input type="hidden" name="name" value={name} />
-    {watched ? <button class="btn-line" name="off" value="1">Stop watching</button> : <button class="btn-line">Watch it without buying</button>}
+    {watched ? <button type="submit" class="btn-line" name="off" value="1">Stop watching</button> : <button type="submit" class="btn-line">Watch it without buying</button>}
   </form>
 );
 

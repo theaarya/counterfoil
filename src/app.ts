@@ -1,7 +1,6 @@
 import { type Context, Hono } from "hono";
-import { rejectCrossOrigin, requireAccess, requireMcpAuth } from "./auth/guard";
+import { rejectCrossOrigin, requireMcpAuth } from "./auth/guard";
 import { dashboard, notFoundPage } from "./dashboard/routes";
-import { ingest } from "./routes/ingest";
 import { connections } from "./sources/routes";
 
 export const app = new Hono<{ Bindings: Env }>();
@@ -24,10 +23,6 @@ app.route("/", mcpApi);
 app.all("/authorize", async (c: Context<{ Bindings: Env }>) => (await import("./auth/login")).login.fetch(c.req.raw, c.env));
 // Connecting INDmoney (behind Access).
 app.route("/connections", connections);
-
-// The invoice hook authenticates with INGEST_TOKEN; the statement upload comes from the dashboard, behind Access.
-app.use("/ingest/statement", requireAccess);
-app.route("/ingest", ingest);
 
 app.route("/", dashboard);
 // The dashboard's requireAccess runs on every path first, so a 404 page with the tabs shows only to the signed-in family.

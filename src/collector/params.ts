@@ -1,7 +1,7 @@
 import type { StepOutcome } from "./steps";
 
 /** The daily run is a chain of instances, one per part, so each part gets its own outside-call budget. */
-export const COLLECTOR_PARTS = ["indmoney", "prices", "history", "markets", "research", "ai", "alerts"] as const;
+export const COLLECTOR_PARTS = ["indmoney", "prices", "history", "markets", "research", "ai", "moves"] as const;
 export type CollectorPart = (typeof COLLECTOR_PARTS)[number];
 
 export interface CollectorParams {

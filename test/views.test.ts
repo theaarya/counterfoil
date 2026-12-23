@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { seedSampleData, seedSampleViews } from "../scripts/sample-data";
 import { checkPoints, type CheckFacts } from "../src/analysis/check";
 import { MATTERS_FROM, ruleMatters } from "../src/analysis/news";
-import { decisionRequest, sortNews } from "../src/ai/decide";
+import { type decisionRequest, sortNews } from "../src/ai/decide";
 import { app } from "../src/app";
 import { addTrades, removeTypedTrade, tradeForm } from "../src/db/portfolio";
 import { listDecisions, dueChecks, parseSubject, refreshDecisions } from "../src/db/decisions";
@@ -27,9 +27,9 @@ describe("the Wealth pages", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    ["/wealth/returns?person=all", ["You against the index", "the same money, put in and taken out on the same days", "S&amp;P 500", "1 year", "Worth at the start", "Left out of both sides", "Microsoft Corporation"]],
+    ["/wealth/returns?person=all", ["You against the index", "The same money, put in and taken out on the same days", "S&amp;P 500", "1 year", "Worth at the start", "Left out of both sides", "Microsoft Corporation"]],
     ["/wealth/sips?person=all", ["Regular buys", "Invested each month"]],
-    ["/wealth/returns?person=me&class=gold", ["Worth at the end", "Same money in Nifty 50"]],
+    ["/wealth/returns?person=me&class=gold", ["Worth at the end", "Same money in a Nifty 50 fund"]],
     ["/wealth/returns?from=2026-12-01&to=2026-01-01", ["must come before"]],
     ["/wealth/check", ["Before you buy", "Look it up"]],
     ["/wealth/decisions", ["Buy more: UTI Nifty 50", "After 3 months", "How does it look now?", "Next look back", "Would change my mind"]],
@@ -211,6 +211,7 @@ describe("sorting headlines", () => {
     const db = createTestDb();
     await seedSampleData(db, today);
     await seedSampleViews(db, today);
+    const unread = (await db.prepare("SELECT COUNT(*) AS n FROM news_items WHERE matters IS NULL OR tone IS NULL").first<number>("n"))!;
     expect(await sortNews(db, async () => new Response(""), undefined)).toMatchObject({ ok: true, skipped: true });
     expect(await sortNews(db, async () => new Response("", { status: 500 }), "test-key")).toMatchObject({ ok: false, rows: 0 });
     let body = "";
@@ -219,19 +220,30 @@ describe("sorting headlines", () => {
       async (_url, init) => {
         body = String(init?.body);
         const { questions } = JSON.parse(body) as ReturnType<typeof decisionRequest>;
-        return Response.json({ answers: Object.fromEntries(Object.keys(questions).map((k, i) => [k, { type: "noul", noul: i === 0 ? 0.9 : 0.1, confidence: 0.9 }])) });
+        const firsts = { h: Object.keys(questions).find((k) => k.startsWith("h")), t: Object.keys(questions).find((k) => k.startsWith("t")) };
+        return Response.json({
+          answers: Object.fromEntries(
+            Object.entries(questions as Record<string, { type: string }>).map(([k, q]) => [
+              k,
+              // One headline comes back without a usable tone: it keeps its score and counts as not read.
+              q.type === "noul" ? { type: "noul", noul: k === firsts.h ? 0.9 : 0.1, confidence: 0.9 } : { type: "choice", choice: "bad", probabilities: k === firsts.t ? { good: 0.05, bad: 0.9, neither: 0.05 } : { good: 2 }, confidence: 0.9 },
+            ]),
+          ),
+        });
       },
       "test-key",
     );
-    expect(outcome).toMatchObject({ ok: true, rows: 4 });
+    expect(outcome).toMatchObject({ ok: true, rows: unread });
     expect(body).not.toMatch(/test-key|personId|₹/);
-    // As Google documents a yes/no question; anything else comes back as HTTP 400.
+    // As Google documents a yes/no and a choice question; anything else comes back as HTTP 400.
     for (const [key, q] of Object.entries((JSON.parse(body) as ReturnType<typeof decisionRequest>).questions)) {
       expect(key).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-      expect(q).toEqual({ type: "noul", instructions: expect.any(String), criteria: { true_description: expect.any(String), false_description: expect.any(String) } });
+      if (key.startsWith("h")) expect(q).toEqual({ type: "noul", instructions: expect.any(String), criteria: { true_description: expect.any(String), false_description: expect.any(String) } });
+      else expect(q).toEqual({ type: "choice", instructions: expect.any(String), criteria: { good: expect.any(String), bad: expect.any(String), neither: expect.any(String) } });
     }
-    const subject = await db.prepare("SELECT subject FROM news_items LIMIT 1").first<string>("subject");
-    expect((await newsFor(db, subject!)).filter((n) => n.matters >= MATTERS_FROM)).toHaveLength(1);
+    expect((await db.prepare("SELECT ROUND(tone, 2) AS tone FROM news_items WHERE sorted_by = 'gemini-decision' AND tone IS NOT NULL").all()).results).toEqual([{ tone: -0.85 }]);
+    const asked = await db.prepare("SELECT subject FROM news_items WHERE sorted_by = 'gemini-decision' AND matters > 0.5").first<string>("subject");
+    expect((await newsFor(db, asked!, today)).some((n) => n.matters === 0.9 && n.tone !== null && n.tone < 0)).toBe(true);
   });
 
   it("reads only subjects it knows how to price", () => {

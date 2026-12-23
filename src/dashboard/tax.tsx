@@ -2,8 +2,9 @@ import type { Child, FC } from "hono/jsx";
 import { plainName } from "../ai/questions";
 import { afterTax, rateRows, type Reading } from "../analysis/fixedincome";
 import { RULES, type EntryKind, type Income, type Room, type SaleTax } from "../analysis/tax";
-import type { PersonTax, TaxPosition } from "../db/tax";
+import type { Payer, PersonTax, TaxPosition } from "../db/tax";
 import type { Due } from "./attention";
+import { Ico } from "./charts";
 import { changeTone, dayMonth, inr, longDate, MINUS, pct, signedInr } from "./format";
 import { Term } from "./glossary";
 import { Figs, Flash, Section } from "./pages";
@@ -18,26 +19,28 @@ const rs = (rupees: number) => inr(Math.round(rupees * 100));
 /** When the rules were last held against the Act's own text. */
 const RULES_CHECKED = "2026-12-19";
 
-const BASIS_WORDS = { presumptive_professional: "Profession, 50% presumptive", salary: "Salary", none: "None" } as const;
+const BASIS_WORDS = { salary: "Salary or pension", presumptive_professional: "Freelance or profession, taxed on half (presumptive)", none: "Not pay: leave it out" } as const;
 export const ENTRY_WORDS: Record<EntryKind, string> = {
-  salary: "Salary, gross",
-  professional: "Profession receipts",
+  salary: "Salary, before any deduction",
+  professional: "Freelance or professional fees",
   business: "Business receipts (6% / 8%)",
   rent: "Rent received",
   other: "Other income",
-  ded_80c: "Investments (old 80C)",
-  ded_nps: "NPS extra (old 80CCD(1B))",
+  ded_80c: "80C: PF, PPF, ELSS, life cover, tuition",
+  ded_nps: "NPS, over and above 80C",
   ded_health: "Health insurance, own family",
   ded_health_parents: "Health insurance, parents",
-  ded_interest: "Savings interest (old 80TTA)",
+  ded_interest: "Savings account interest",
+  ded_hra: "HRA, the exempt part",
+  ded_home_loan: "Home loan interest",
   tds: "TDS deducted",
   advance: "Advance tax paid",
 };
 /** Extra words in the Kind list only. */
-const ENTRY_HINTS: Partial<Record<EntryKind, string>> = { other: " (interest, small side income)", business: " (a CA's call for small side income)" };
+const ENTRY_HINTS: Partial<Record<EntryKind, string>> = { ded_hra: " (from Form 16)", ded_home_loan: " (a home you live in)", other: " (interest, small side income)", business: " (a CA's call for small side income)" };
 const ENTRY_GROUPS: { label: string; kinds: readonly EntryKind[] }[] = [
   { label: "Income for the year", kinds: ["salary", "professional", "business", "rent", "other"] },
-  { label: "Old-regime deductions", kinds: ["ded_80c", "ded_nps", "ded_health", "ded_health_parents", "ded_interest"] },
+  { label: "Deductions, old regime only", kinds: ["ded_80c", "ded_nps", "ded_health", "ded_health_parents", "ded_interest", "ded_hra", "ded_home_loan"] },
   { label: "Tax already paid", kinds: ["tds", "advance"] },
 ];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -129,42 +132,76 @@ const DatesCard: FC<{ dues: readonly Due[]; yearEnd: string; withNames: boolean;
   );
 };
 
-/** Whose payments are pay: nothing else in the tax counts until this is said, so it comes first while anything is open. */
+const paymentsOf = (x: Payer) => `${x.count} payment${x.count === 1 ? "" : "s"}`;
+
+const PayersForm: FC<{ p: PersonTax }> = ({ p }) => (
+  <>
+    <p class="muted">
+      Everyone whose payments are tagged Earnings or Salary since 1 April. Tick the ones that are pay for your work: only those count as income. Rewards, refunds, share sales and friends stay out.
+    </p>
+    <form method="post" action="/tax/payers">
+      <input type="hidden" name="personId" value={p.id} />
+      <ul class="ticklist">
+        {p.payers.map((x) => (
+          <li>
+            <label class="check">
+              <input type="hidden" name="payer" value={x.key} />
+              <input type="checkbox" name="work" value={x.key} checked={x.work === true} />
+              <span>
+                <b>{x.name}</b>
+                <small>{`${paymentsOf(x)}${x.work === null ? ", not said yet" : ""}`}</small>
+              </span>
+              <span class="fig num">{rs(x.amount)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <p>
+        <button type="submit" class="btn">Save</button>
+      </p>
+    </form>
+  </>
+);
+
+/** Whose payments are pay. Nothing else in the tax counts until this is said, so it asks first; once said, only those who pay are listed. */
 const PayersCard: FC<{ p: PersonTax; saved: boolean }> = ({ p, saved }) => {
-  const open = p.payers.filter((x) => x.work === null);
   const work = p.payers.filter((x) => x.work);
   if (p.payers.length === 0 || p.basis === "none") return null;
   return (
     <section class="sec c12" id="payers">
       <header>
-        <h2>Who pays you for work?</h2>
-        <span class="muted sm">{open.length > 0 ? `${open.length} to say` : `${work.length} counted as work`}</span>
+        <h2>{p.asksPayers ? "Who pays you for work?" : "Who pays you for work"}</h2>
+        <span class="muted sm">{p.asksPayers ? `${p.payers.filter((x) => x.work === null).length} to say` : "since 1 April"}</span>
       </header>
       {saved ? <p class="flash" role="status">Saved. The figures here follow it.</p> : null}
-      <p class="muted">
-        Everyone whose payments are tagged Earnings since 1 April. Tick the ones that are pay for your work: only those count as income. Rewards, refunds, share sales and friends stay out.
-      </p>
-      <form method="post" action="/tax/payers">
-        <input type="hidden" name="personId" value={p.id} />
-        <ul class="ticklist">
-          {p.payers.map((x) => (
-            <li>
-              <label class="check">
-                <input type="hidden" name="payer" value={x.key} />
-                <input type="checkbox" name="work" value={x.key} checked={x.work === true} />
-                <span>
-                  <b>{x.name}</b>
-                  <small>{`${x.count} payment${x.count === 1 ? "" : "s"}${x.work === null ? ", not said yet" : ""}`}</small>
-                </span>
-                <span class="fig num">{rs(x.amount)}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
-        <p>
-          <button class="btn">Save</button>
-        </p>
-      </form>
+      {p.asksPayers ? (
+        <PayersForm p={p} />
+      ) : (
+        <>
+          {work.length > 0 ? (
+            <ul class="sum">
+              {work.map((x) => (
+                <li>
+                  <span>
+                    {x.name}
+                    <small>{paymentsOf(x)}</small>
+                  </span>
+                  <b class="fig">{rs(x.amount)}</b>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p class="muted">Nobody yet this year.</p>
+          )}
+          <details class="tview">
+            <summary>
+              Change
+              <Ico name="down" cls="sm" />
+            </summary>
+            <PayersForm p={p} />
+          </details>
+        </>
+      )}
     </section>
   );
 };
@@ -318,7 +355,7 @@ const NotCounted: FC<{ people: readonly PersonTax[] }> = ({ people }) => {
 export const TaxPage: FC<{ position: TaxPosition; personId: string | null; dues: readonly Due[]; saved: boolean; error?: string }> = ({ position, personId, dues, saved, error }) => {
   const { people, year } = position;
   const p = people.find((x) => x.id === personId);
-  const open = people.filter((x) => x.basis !== "none" && x.payers.some((y) => y.work === null));
+  const open = people.filter((x) => x.asksPayers);
   const sheet = personId && withSheet(people).some((x) => x.id === personId) ? `/tax/sheet/${encodeURIComponent(personId)}` : "/tax/sheets";
   const more = (
     <MoreList
@@ -337,12 +374,12 @@ export const TaxPage: FC<{ position: TaxPosition; personId: string | null; dues:
       <div class="grid12">
         {p ? (
           <>
-            {p.payers.some((x) => x.work === null) ? <PayersCard p={p} saved={saved} /> : null}
+            {p.asksPayers ? <PayersCard p={p} saved={saved} /> : null}
             <YearCard p={p} label={year.label} />
             <DatesCard dues={dues} yearEnd={year.end} withNames={false} wide={false} />
             <SumCard p={p} />
             <GainsCard p={p} yearEnd={year.end} />
-            {p.payers.some((x) => x.work === null) ? null : <PayersCard p={p} saved={saved} />}
+            {p.asksPayers ? null : <PayersCard p={p} saved={saved} />}
           </>
         ) : (
           <>
@@ -621,8 +658,10 @@ export const RulesPage: FC = () => (
       <dl class="rules">
         <dt>The year</dt>
         <dd>1 April to 31 March, under the Income-tax Act 2025 (tax year 2026-27; Budget 2026 changed no rates). What came in so far is as it is. The rest of the year is estimated: work pay at the average of full months since April, interest and dividends at what the same months brought last year.</dd>
-        <dt>Work pay</dt>
-        <dd>Only payers you said are work. A listed profession (IT or consulting among them) is taxed on half of what it receives, up to ₹75 lakh a year. If yours counts as one is your CA's call.</dd>
+        <dt>Salary</dt>
+        <dd>Only payers you said are work. What reaches the bank is after PF and tax, so for a salary choose "Not pay" under Profiles and type the yearly gross and the TDS from your payslip or Form 16. ₹75,000 comes off it (₹50,000 in the old regime).</dd>
+        <dt>Freelance and professional work</dt>
+        <dd>A listed profession is taxed on half of what it receives, up to ₹75 lakh a year. Whether your work counts as one is your CA's call.</dd>
         <dt>New regime</dt>
         <dd>No tax up to ₹12 lakh of ordinary income: the rebate takes it away. The rebate never covers gains on shares or crypto. Past ₹12 lakh the whole slab tax comes back, softened so it never takes more than what was earned past the line.</dd>
         <dt>Shares and equity funds</dt>
@@ -631,16 +670,14 @@ export const RulesPage: FC = () => (
         <dd>Gold ETFs turn long-term after a year, US shares and funds of overseas funds after two, then 12.5%, with no ₹1.25 lakh. Before that they are taxed like income. Debt funds bought since April 2023 always are.</dd>
         <dt>Crypto</dt>
         <dd>30% flat on each gain; a loss counts for nothing.</dd>
-        <dt>Salary, rent and business</dt>
-        <dd>Salary less ₹75,000 (₹50,000 in the old regime). Rent less 30%. Business at 6% of what is received digitally and 8% of the rest, up to ₹2 crore. Small side income outside these is often shown as other income; ask your CA.</dd>
+        <dt>Rent and business</dt>
+        <dd>Rent less 30%. Business at 6% of what is received digitally and 8% of the rest, up to ₹2 crore. Small side income outside these is often shown as other income; ask your CA.</dd>
         <dt>Old regime</dt>
-        <dd>Deductions count only there, each up to its cap.</dd>
+        <dd>Deductions count only there, each up to its cap: 80C ₹1.5 lakh, extra NPS ₹50,000, interest on a home you live in ₹2 lakh. HRA is the exempt part your employer worked out.</dd>
         <dt>Advance tax</dt>
-        <dd>Due once the year's tax after what was deducted reaches ₹10,000. With work pay taxed on half, all of it by 15 March; paid by 31 March it still counts for the year.</dd>
+        <dd>Due once the year's tax after what was deducted reaches ₹10,000. In four parts, by 15 June, September, December and March; income taxed on half pays it all by 15 March. Paid by 31 March it still counts for the year.</dd>
         <dt>Minors and gifts</dt>
         <dd>A minor's income, other than from their own work, is taxed with the parent who has more. Income from money you gift a parent is the parent's.</dd>
-        <dt>GST</dt>
-        <dd>{`A registration is needed past ${lakhs(RULES.gstReceipts)} of receipts in a year, work for clients abroad included.`}</dd>
       </dl>
       <p class="note">Read from the Act and the department's own pages. Return dates are last year's until this year's are announced.</p>
     </Section>
@@ -681,7 +718,7 @@ const ProfileForm: FC<{ p: PersonTax; maxYear: string }> = ({ p, maxYear }) => (
       </label>
     </div>
     <label>
-      Earnings credits in the bank
+      Payments tagged Earnings or Salary are
       <select name="basis">
         {(Object.keys(BASIS_WORDS) as (keyof typeof BASIS_WORDS)[]).map((b) => (
           <option value={b} selected={p.basis === b}>

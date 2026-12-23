@@ -2,6 +2,7 @@
 // how it does against its index, what it costs a year, and whether news changes the case. Each is good, worth a look, or
 // doesn't apply. They describe; none of them forecasts (rules/README.md: no market signal tested was worth acting on).
 
+import { MATTERS_FROM, sameStory, toneWord } from "./news";
 import { technicalView } from "./reading";
 import { planOf, verdictFor, type HoldingFact, type Verdict } from "./advice";
 import type { NewsItem, SignalRow } from "../db/markets";
@@ -36,7 +37,7 @@ export interface CheckInput {
   holding: Pick<HoldingFact, "kind" | "name" | "assetClass" | "fund">;
   signal: SignalRow | null;
   verdict: Verdict;
-  news: readonly Pick<NewsItem, "title" | "publishedAt" | "matters">[];
+  news: readonly Pick<NewsItem, "title" | "publishedAt" | "matters" | "tone">[];
   /** The index's 1-year change, for a share on its own. */
   index1y: number | null;
   indexName: string;
@@ -45,9 +46,18 @@ export interface CheckInput {
 
 const pct = (x: number) => `${(Math.abs(x) * 100).toFixed(1)}%`;
 
-/** News on a holding recent and telling enough to read. */
-export const tellingNews = <T extends Pick<NewsItem, "publishedAt" | "matters">>(news: readonly T[], today: string): T | undefined =>
-  news.find((n) => n.matters >= TELLING_FROM && daysBetween(n.publishedAt.slice(0, 10), today) <= NEWS_DAYS);
+/**
+ * News on a holding recent and telling enough to read: one that may count against it before one read as good. Bad news
+ * tells from where a headline matters at all, as the week's count has it. One not read yet may count against it, unless it
+ * repeats a story read as good.
+ */
+export function tellingNews<T extends Pick<NewsItem, "title" | "publishedAt" | "matters" | "tone">>(news: readonly T[], today: string, name: string): T | undefined {
+  // Home asks this of every holding, so each search stops at its first match.
+  const tells = (n: T) => n.matters >= (toneWord(n.tone) === "bad" ? MATTERS_FROM : TELLING_FROM) && daysBetween(n.publishedAt.slice(0, 10), today) <= NEWS_DAYS;
+  const isGood = (n: T) => toneWord(n.tone) === "good";
+  const against = (n: T) => !isGood(n) && tells(n) && !(n.tone === null && news.some((m) => isGood(m) && tells(m) && sameStory(m, n, name)));
+  return news.find(against) ?? news.find((n) => isGood(n) && tells(n));
+}
 
 export function checksFor({ holding, signal, verdict, news, index1y, indexName, today }: CheckInput): Checks {
   const na = (label: string, says = "Doesn't apply"): Check5 => ({ label, mark: null, says });
@@ -81,8 +91,8 @@ export function checksFor({ holding, signal, verdict, news, index1y, indexName, 
         ? { label: "Yearly cost", mark: true, says: [holding.kind === "etf" ? "An exchange fund, no distributor's fee" : "Direct plan", fee == null ? null : `${fee.toFixed(2)}% a year`].filter(Boolean).join(", ") }
         : na("Yearly cost", "Its plan isn't known");
 
-  const story = tellingNews(news, today);
-  const said: Check5 = { label: "News", mark: story === undefined, says: story ? story.title : `Nothing in ${NEWS_DAYS} days that changes the case` };
+  const story = tellingNews(news, today, holding.name);
+  const said: Check5 = { label: "News", mark: story === undefined || toneWord(story.tone) === "good", says: story ? story.title : `Nothing in ${NEWS_DAYS} days that changes the case` };
 
   const list = [direction, price, index, cost, said];
   const known = list.filter((c) => c.mark !== null);
@@ -98,7 +108,7 @@ export function checksFor({ holding, signal, verdict, news, index1y, indexName, 
   };
 }
 
-export type HoldingNews = Pick<NewsItem, "subject" | "title" | "url" | "publisher" | "publishedAt" | "matters">;
+export type HoldingNews = Pick<NewsItem, "subject" | "title" | "url" | "publisher" | "publishedAt" | "matters" | "tone">;
 
 export interface CheckedHolding {
   fact: HoldingFact;
@@ -121,7 +131,7 @@ export function checkHoldings(holdings: readonly HoldingFact[], signals: Readonl
       const about = newsOf.get(`ins:${fact.instrumentId}`) ?? [];
       const abroad = fact.currency !== "INR";
       const checks = checksFor({ holding: fact, signal: signals.get(fact.instrumentId) ?? null, verdict, news: about, index1y: abroad ? index.us : index.india, indexName: abroad ? "S&P 500" : "Nifty 50", today });
-      return { fact, verdict, checks, share: total > 0 ? fact.value / total : 0, story: tellingNews(about, today) ?? null };
+      return { fact, verdict, checks, share: total > 0 ? fact.value / total : 0, story: tellingNews(about, today, fact.name) ?? null };
     })
     .sort((a, b) => b.fact.value - a.fact.value);
 }

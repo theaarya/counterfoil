@@ -26,6 +26,7 @@ These are rules of thumb tested on past data. They describe; they are not person
 - **US share.** Fixed, not timed. Over 2007–2026 more US meant more wealth and smaller falls (rupee terms). That is one period, so the share is a choice you make, not something the app forecasts. See the grid in the allocation report.
 - **Gold.** Each 5 points of gold cut the worst fall by about 3 points, and in this period also added a little wealth.
 - **200-day EMA.** Shown on Markets with what it means. No "add more" card.
+- **Mood.** Fear, calm and news tone are shown as background, never as a signal. VIX against its own past year, US from 1990, price only: a year after the most fearful tenth of days the S&P 500's median was +16.7% against +11.9% for any day, but it was up 75% of the time against 81%; the calmest tenth was close to any day. India from 2008: +12.8% against +10.3%, from only 11 separate periods (tested 2026-12-20, outside the lab).
 - **Harvesting.** A card each February and March with the rupees of tax it saves, per person.
 - **Funds.** A fund trailing its index is shown, not turned into a "switch" card. Switch cards come from costs, which are certain: a regular plan where a direct plan exists, or a much higher expense than other funds on the same index. An index fund is judged on how closely and how cheaply it follows its index.
 

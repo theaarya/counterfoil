@@ -451,7 +451,7 @@ export const HoldingPage: FC<{
                     {t.typed ? (
                       <form method="post" action="/wealth/trades/remove">
                         <input type="hidden" name="id" value={String(t.id)} />
-                        <button class="ghost">Remove</button>
+                        <button type="submit" class="ghost">Remove</button>
                       </form>
                     ) : null}
                   </span>
@@ -900,28 +900,6 @@ export const PoliciesSection: FC<{ people: Person[]; assets: AssetsView; personI
 const SOURCE_LEVEL: Record<string, Level> = { ok: "ok", partial: "warn", failing: "crit", skipped: "info" };
 const SOURCE_WORD: Record<string, string> = { ok: "Up to date", partial: "Partial", failing: "Failing", skipped: "Skipped" };
 
-/** Phone notifications for this browser: on, off and a test. It registers /sw.js and talks to /push/*. */
-export const PUSH_SCRIPT = `(()=>{const box=document.getElementById("pushbox");if(!box)return;
-const status=box.querySelector("[data-status]"),on=box.querySelector("[data-on]"),off=box.querySelector("[data-off]"),test=box.querySelector("[data-test]");
-const say=t=>{status.textContent=t};
-const show=sub=>{on.hidden=!!sub;off.hidden=!sub;test.hidden=!sub;say(sub?"On for this device":"Off on this device")};
-const bytes=s=>{const b=s.replace(/-/g,"+").replace(/_/g,"/");return Uint8Array.from(atob(b+"===".slice((b.length+3)%4)),c=>c.charCodeAt(0))};
-const post=(path,body)=>fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
-if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){say("This browser can't show notifications");return}
-navigator.serviceWorker.register("/sw.js").then(r=>r.pushManager.getSubscription()).then(show,()=>say("Couldn't start notifications here"));
-on.addEventListener("click",async()=>{try{
-if(await Notification.requestPermission()!=="granted"){say("Blocked: allow notifications for this site in the browser's site settings");return}
-const reg=await navigator.serviceWorker.ready;
-const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(box.dataset.key)});
-const res=await post("/push/subscribe",sub.toJSON());
-if(!res.ok){await sub.unsubscribe();say("Couldn't save it: try again");return}
-show(sub)}catch(e){say("Couldn't turn on: "+(e&&e.message||e))}});
-off.addEventListener("click",async()=>{try{const reg=await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();
-if(sub){await post("/push/unsubscribe",{endpoint:sub.endpoint});await sub.unsubscribe()}show(null)}catch(e){say("Couldn't turn off: "+(e&&e.message||e))}});
-test.addEventListener("click",async()=>{say("Sending…");try{const res=await post("/push/test");const j=await res.json();
-say(j.sent>0?"Sent: it should arrive in a few seconds":"Not sent"+(j.error?": "+j.error:""))}catch(e){say("Not sent: "+(e&&e.message||e))}});
-})();`;
-
 export const HealthPage: FC<{ health: DataHealth; today: string; staleDays: number; ai: Child }> = ({ health, today, staleDays, ai }) => {
   const upToDate = health.sources.filter((s) => s.status === "ok").length;
   return (
@@ -932,31 +910,29 @@ export const HealthPage: FC<{ health: DataHealth; today: string; staleDays: numb
             <p class="empty">The collector has not run yet.</p>
           </div>
         ) : (
-          <>
-            <ol class="panel rows">
-              {/* Anything not up to date first; the rest keep their order. */}
-              {[...health.sources].sort((a, b) => Number(a.status === "ok") - Number(b.status === "ok")).map((s) => {
-                const level = SOURCE_LEVEL[s.status] ?? "info";
-                return (
-                  <li>
-                    <div class="row att noarrow" id={`src-${s.source}`}>
-                      <StatusIcon level={level} />
-                      <span style="min-width:0">
-                        <span class="t">
-                          {sourceLabel(s.source)} · <span class={level === "ok" || level === "info" ? "muted" : level}>{SOURCE_WORD[s.status] ?? s.status}</span>
-                        </span>
-                        {s.detail ? <span class="s wrap">{s.detail}</span> : null}
+          <ol class="panel rows">
+            {/* Anything not up to date first; the rest keep their order. */}
+            {[...health.sources].sort((a, b) => Number(a.status === "ok") - Number(b.status === "ok")).map((s) => {
+              const level = SOURCE_LEVEL[s.status] ?? "info";
+              return (
+                <li>
+                  <div class="row att noarrow" id={`src-${s.source}`}>
+                    <StatusIcon level={level} />
+                    <span style="min-width:0">
+                      <span class="t">
+                        {sourceLabel(s.source)} · <span class={level === "ok" || level === "info" ? "muted" : level}>{SOURCE_WORD[s.status] ?? s.status}</span>
                       </span>
-                      <span class="r">
-                        <span class="v">{s.rows}</span>
-                        <span class="w muted">{dayMonth(s.runDate)}</span>
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </>
+                      {s.detail ? <span class="s wrap">{s.detail}</span> : null}
+                    </span>
+                    <span class="r">
+                      <span class="v">{s.rows}</span>
+                      <span class="w muted">{dayMonth(s.runDate)}</span>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
         )}
         <p class="note" style="margin-top:8px">
           Latest valuation: {health.latestValuation ? longDate(health.latestValuation) : "none yet"} · <a href="/settings#connections">Connections</a>
@@ -989,7 +965,7 @@ export const HealthPage: FC<{ health: DataHealth; today: string; staleDays: numb
             </ol>
           )}
           <p class="foot">
-            Put newer files in <code>imports/</code> and run <code>npm run import</code>.
+            <a href="/settings/connect">Add a newer statement</a>.
           </p>
         </div>
       </Section>

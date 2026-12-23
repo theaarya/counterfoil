@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { seedSampleData } from "../scripts/sample-data";
 import { investedByMonth, periodResult, type Line } from "../src/analysis/period";
+import { periodOf } from "../src/analysis/advice";
+import { familyAdvice } from "../src/db/advice";
 import { answerPeriod, chartDates, loadPortfolio, periodTable, seenMoves, storePeriodReturns } from "../src/db/periods";
 import { addDays, istDate } from "../src/lib/dates";
 import { asTraded, parseYahooEvents } from "../src/prices/sources";
@@ -113,12 +115,40 @@ describe("with the sample holdings", () => {
     expect(table.some((t) => t.period === "3y")).toBe(false);
   });
 
+  it("leaves nothing unexplained between two nights, or over a week, also once an older night is worked out again", async () => {
+    // What the nightly run does to a past night when late rows arrive; the comparison must not read it.
+    await db.prepare("UPDATE net_worth_daily SET value_inr_paise = value_inr_paise + 7777700 WHERE as_of < ? AND dimension IN ('total', 'person')").bind(today).run();
+    const { advice } = await familyAdvice(db, today, today, "me");
+    const [night, week] = [periodOf(advice.night), periodOf(advice.week)];
+    for (const p of [night, week]) expect(Math.abs(p.other!)).toBeLessThan(1);
+    expect([night.from, week.from]).toEqual([addDays(today, -1), addDays(today, -7)]);
+    expect(week.earned).toBeGreaterThan(0);
+    // A parent's gold at home and deposits grew: nothing in the bank or on a market explains that, so it is the rest.
+    const theirs = periodOf((await familyAdvice(db, today, today, "parent1")).advice.night);
+    expect(theirs.other).toBeGreaterThan(0);
+  });
+
   it("answers for one class, and its chart ends on the same figures", async () => {
     const answer = (await answerPeriod(db, await loadPortfolio(db), { from: addDays(today, -365), to: today, personId: "me", assetClass: "gold", platform: null, instrumentId: null }))!;
     const last = answer.path.at(-1)!;
     expect(last.paise).toBe(answer.result.endPaise);
-    expect(Math.abs(last.indexPaise! - answer.result.index["Nifty 50"]!.endPaise)).toBeLessThan(2);
+    expect(Math.abs(last.index["Nifty 50"]! - answer.result.index["Nifty 50"]!.endPaise)).toBeLessThan(2);
     expect(answer.options.classes).toContain("gold");
+  });
+
+  it("holds the same money against every fund it has prices for, and leaves out one it doesn't", async () => {
+    const ask = { from: addDays(today, -365), to: today, personId: "me", assetClass: null, platform: null, instrumentId: null };
+    const only = (await answerPeriod(db, await loadPortfolio(db), ask))!;
+    expect(Object.keys(only.result.index)).toEqual(["Nifty 50"]);
+    expect(only.path.at(-1)!.index).toMatchObject({ "Nifty 50": expect.any(Number), Gold: null });
+    // A fund that never moved gives back what was put in, less what was taken out.
+    await db.batch(Array.from({ length: 600 }, (_, d) => db.prepare("INSERT INTO series_daily (series, as_of, close, source) VALUES ('mf:119788', ?, 20, 'test')").bind(addDays(today, -d))));
+    const both = (await answerPeriod(db, await loadPortfolio(db), ask))!;
+    const r = both.result;
+    expect(Object.keys(r.index)).toEqual(["Nifty 50", "Gold"]);
+    expect(Math.abs(r.index.Gold!.endPaise - (r.startPaise + r.inPaise - r.outPaise))).toBeLessThan(3);
+    expect(both.path.at(-1)!.index.Gold).toBe(r.index.Gold!.endPaise);
+    await db.prepare("DELETE FROM series_daily WHERE series = 'mf:119788'").run();
   });
 
   it("draws month ends between the two dates", () => {

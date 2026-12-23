@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, } from "vitest";
 import { seedSampleData } from "../scripts/sample-data";
 import { app } from "../src/app";
 import { duesFor, upcomingDues } from "../src/dashboard/attention";
@@ -9,13 +9,63 @@ import { addMonths, istDate } from "../src/lib/dates";
 import { ensureAccount, ensurePeople } from "../src/db/ingest";
 import { addTaxEntry } from "../src/db/tax";
 import { GOLD_GRAM_INSTRUMENT } from "../src/valuation/run";
-import { flowsByMonth, flowTotalsStatement, listTransactions } from "../src/db/queries";
+import { arrivedStatement, flowsByMonth, listTransactions } from "../src/db/queries";
 import { ACCESS_VARS } from "./helpers/access";
 import { createTestDb } from "./helpers/d1";
+import { ALL_MATCH, BALANCE_GAP } from "../src/valuation/balances";
 
 const env = (db: D1Database, extra: Partial<Env> = {}) => ({ DB: db, ENVIRONMENT: "dev", AUTH_MODE: "local-stub", ...extra });
 const get = (db: D1Database, path: string, extra: Partial<Env> = {}, host = "localhost") =>
   app.request(`http://${host}${path}`, { headers: { host } }, env(db, extra));
+
+describe("who pays for work", () => {
+  const TODAY = istDate(new Date());
+  /** The sample family, a professional and a parent whose work income isn't counted, each paid today. */
+  const family = async () => {
+    const db = createTestDb();
+    await seedSampleData(db, TODAY);
+    await db.batch([
+      db.prepare("UPDATE people SET income_basis = CASE id WHEN 'me' THEN 'presumptive_professional' ELSE 'none' END, display_name = CASE id WHEN 'parent1' THEN 'Mother' ELSE display_name END"),
+      ...["me", "parent1"].flatMap((id) => [
+        db.prepare("INSERT INTO accounts (id, kind, platform, label, currency, source) VALUES (?, 'bank', 'B', ?, 'INR', 'linked')").bind(`pay-${id}`, `Pay ${id}`),
+        db.prepare("INSERT INTO account_owners (account_id, person_id, share) VALUES (?, ?, 1)").bind(`pay-${id}`, id),
+      ]),
+      earned(db, "me", "ACMECORPORATION H"),
+      earned(db, "me", "Friend Paying Back"),
+      earned(db, "parent1", "Pupil"),
+    ]);
+    return db;
+  };
+  const earned = (db: D1Database, person: string, payer: string) =>
+    db
+      .prepare("INSERT INTO bank_txns (account_id, txn_date, amount_minor, merchant, category, source, source_ref, dedupe_key) VALUES (?, ?, 50000, ?, 'Earnings', 'linked', ?, ?)")
+      .bind(`pay-${person}`, TODAY, payer, payer, payer);
+  const asks = async (db: D1Database, who: string) => (await (await get(db, `/?person=${who}`)).text()).match(/Say who pays [^<]+ for work/g) ?? [];
+  const card = async (db: D1Database) => (await (await get(db, "/tax?person=me")).text()).split('id="payers"')[1]!.split("</section>")[0]!;
+
+  it("asks once, then lists only who pays, and a friend's payment later doesn't ask again", async () => {
+    const db = await family();
+    expect(await asks(db, "me")).toContain("Say who pays you for work");
+    const before = await card(db);
+    expect(before).toContain("Who pays you for work?");
+    const keys = [...before.matchAll(/name="payer" value="([^"]+)"/g)].map((m) => m[1]!);
+    const body = new URLSearchParams([["personId", "me"], ...keys.map((k) => ["payer", k]), ["work", "acmecorp"]]);
+    const saved = await app.request("http://localhost/tax/payers", { method: "POST", body, headers: { host: "localhost", origin: "http://localhost" } }, env(db));
+    expect(saved.headers.get("location")).toBe("/tax?added=payers#payers");
+    await earned(db, "me", "Another Friend").run();
+    expect(await asks(db, "me")).toEqual([]);
+    const [listed, change] = (await card(db)).split("<details");
+    expect(listed).toContain("Acmecorporation H");
+    expect(listed).not.toContain("Friend");
+    expect(change).toContain("Another Friend");
+  });
+
+  it("never asks about someone whose work income isn't counted", async () => {
+    const found = await asks(await family(), "all");
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.join()).not.toContain("Mother");
+  });
+});
 
 describe("dashboard with sample data", () => {
   const db = createTestDb();
@@ -40,7 +90,7 @@ describe("dashboard with sample data", () => {
     ["/cash/bank?person=all", ["Money in the bank"]],
     ["/cash/coming?person=all", ["Sample Co-op Bank"]],
     ["/cash/out?person=all", ["Spent per month", "Who it went to", "Paid from", "Biggest payments", "Sample Grocer"]],
-    ["/cash/in?person=all", ['href="/cash"', "Came in per month", "Salary", "Who it came from", "SAMPLE-001"]],
+    ["/cash/in?person=all", ['href="/cash"', "Came in per month", "Salary", "Who it came from"]],
     ["/markets", ["How markets are doing", "Interest rates", "News on what you hold", "What if you sold on every dip?", 'href="/markets/mood"', 'href="/markets/signals"']],
     ["/tax?person=me", ["An estimate until the year ends", "Gains from selling", "Not counted", 'href="/tax/sheet/me"']],
     ["/tax?person=all", ["By person", 'href="/tax/names"', 'href="/tax/typed"', 'href="/tax/sell"', 'href="/tax/rules"']],
@@ -50,8 +100,9 @@ describe("dashboard with sample data", () => {
     ["/tax/sell?person=all", ["NIFTYBEES", "more units turn long-term"]],
     ["/tax/rules", ["12 lakh", "Crypto"]],
     ["/ask", ['action="/ask"', "Where does my money go?", "What changed since last night?"]],
-    ["/settings", ["Theme", "Open with", "Connections", "INDmoney", "Not connected", 'action="/connections/indmoney/connect"', "Tell me when", "Your limits", 'action="/settings/kinds"', 'action="/settings/limits"', 'href="/settings/data"']],
-    ["/settings/data", ["Statement accounts", "npm run import", "Review queue", 'href="/settings#connections"', "Compare answers"]],
+    ["/settings", ["Theme", "Open with", "Connections", 'href="/settings/connect"', "Tell me when", "Your limits", 'action="/settings/kinds"', 'action="/settings/limits"', 'href="/settings/data"']],
+    ["/settings/connect", ["Add a file", "What to add", "Sign in instead", "Zerodha", "Groww", "Upstox", "INDmoney", "By email", 'action="/connections/zerodha/connect"', 'enctype="multipart/form-data"']],
+    ["/settings/data", ["Statement accounts", 'href="/settings/connect"', "Review queue", 'href="/settings#connections"', "Compare answers"]],
   ])("renders %s", async (path, expected) => {
     const res = await get(db, path);
     expect(res.status).toBe(200);
@@ -61,11 +112,11 @@ describe("dashboard with sample data", () => {
     expect(html).not.toMatch(/\d{5,}4444|SAMPLE-0000-7777/);
   });
 
-  it("returns to Settings after a sign-in at a source, with its message, from the old address too", async () => {
+  it("returns to where money is added after a sign-in at a source, with its message, from the old address too", async () => {
     const res = await get(db, "/connections/indmoney/callback?error=access_denied&state=x");
     expect(res.status).toBe(303);
     const location = res.headers.get("location") ?? "";
-    expect(location).toMatch(/^\/settings\?error=.+#connections$/);
+    expect(location).toMatch(/^\/settings\/connect\?error=.+$/);
     const page = await (await get(db, location)).text();
     expect(page).toContain('class="flash error"');
     expect((await get(db, "/data?connected=indmoney")).headers.get("location")).toBe("/settings?connected=indmoney");
@@ -123,11 +174,29 @@ describe("dashboard with sample data", () => {
     expect(css).not.toMatch(/url\(["']?https?:/);
   });
 
+  it("names a bank account that doesn't add up on Home, and says all match only when the night checked them all", async () => {
+    const run = (status: string, detail: string) =>
+      db.prepare("INSERT INTO source_runs (source, run_date, status, rows, detail, started_at, finished_at) VALUES ('balances', ?1, ?2, 5, ?3, ?1, ?1)").bind(today, status, detail).run();
+    const home = async () => (await get(db, "/?person=all")).text();
+    await run("ok", ALL_MATCH);
+    expect(await home()).toContain("Every bank balance matches its payments");
+    await run("ok", "4 of 5 match their payments; couldn't check Sample");
+    expect(await home()).not.toContain("Every bank balance matches its payments");
+    await run("failing", ALL_MATCH);
+    expect(await home()).not.toContain("Every bank balance matches its payments");
+    await run("ok", ALL_MATCH);
+    await db.prepare("INSERT INTO review_queue (kind, subject, detail) VALUES (?, 'x:-40040', 'Sample: the balance is ₹400.40 less than its payments since 8 Dec 2026 come to')").bind(BALANCE_GAP).run();
+    const html = (await home()).replace(/<[^>]+>/g, "");
+    expect(html).toContain("₹400.40 less than its payments since 8 Dec 2026 come to");
+    expect(html).not.toContain("Every bank balance matches its payments");
+  });
+
   it("lists today's rates highest first on Markets, and on Tax what each person keeps of the best one", async () => {
     await db.batch([
       db.prepare("UPDATE people SET birth_year = 1960 WHERE id = 'parent1'"),
       ...[
         ["2026-12-10", "rbi_repo", 6],
+        ["2026-12-10", "bank_savings", 2.5],
         ["2026-12-10", "bank_fd_low", 6],
         ["2026-12-10", "bank_fd_high", 6.8],
         ["2026-12-10", "gsec_10y", 7.25],
@@ -138,7 +207,14 @@ describe("dashboard with sample data", () => {
       ].map(([d, m, v]) => db.prepare("INSERT INTO market_daily (as_of, metric, value, source) VALUES (?, ?, ?, 'test')").bind(d, m, v)),
     ]);
     const html = await (await get(db, "/markets")).text();
-    for (const text of ['id="rates"', "6.00%", "RBI Floating Rate Bond", "8.05%", "6.00–6.80%", "matures 2036", 'href="#rates"']) expect(html).toContain(text);
+    for (const text of ['id="rates"', "6.00%", "RBI Floating Rate Bond", "8.05%", "6.00–6.80%", "2.50%", "matures 2036", 'href="#rates"']) expect(html).toContain(text);
+    // Rates read as their source states them, nowhere as what they come to in a year.
+    expect(html.slice(html.indexOf('id="rates"'), html.indexOf("All ", html.indexOf('id="rates"')))).toMatch(/Bank FD, over 1 year[\s\S]*?<b>6\.80%/);
+    await db.prepare("INSERT INTO deposits (person_id, kind, institution, principal_minor, rate_pct, compounding, start_date, maturity_date) VALUES ('me', 'FD', 'Bank Z', 10000000, 7.1, 'quarterly', '2026-01-01', '2028-01-01')").run();
+    const wealth = await (await get(db, "/wealth/assets?person=me")).text();
+    expect(wealth).toMatch(/Yours: Bank Z<\/span>[\s\S]*?<b>7\.10%/);
+    expect(wealth).toContain("<b>2.50%");
+    expect(html + wealth).not.toContain("stated");
     const tax = await (await get(db, "/tax/names")).text();
     for (const text of ["Whose name next", ">Keeps<", "of 8.05%", "Parent 1"]) expect(tax).toContain(text);
     // Highest rate first: SCSS 8.2 before the bond 8.05 before NSC 7.7.
@@ -167,12 +243,14 @@ describe("dashboard with sample data", () => {
     ]);
 
     const markets = await (await get(db, "/markets")).text();
-    for (const text of ["In short", "Nifty 50 strong uptrend", 'href="#indices"', "Strong uptrend"]) expect(markets).toContain(text);
+    for (const text of ["What this means for what you hold", "Nothing to change.", "So no reading here says to stop or sell.", 'href="/wealth#decide"', "In short", "Nifty 50 strong uptrend", 'href="#indices"', "Strong uptrend"]) expect(markets).toContain(text);
     for (const text of ["Your holdings", "Spread", "Overlap"]) expect(markets).not.toContain(text);
     const direction = await (await get(db, "/markets/direction")).text();
     for (const text of ["Strong uptrend", 'popovertarget="tip-', 'popover="auto"']) expect(direction).toContain(text);
     const wealth = await (await get(db, "/wealth?person=all")).text();
-    for (const text of ["Summary", "Yours", "Spread", 'href="/wealth/inside#overlap"']) expect(wealth).toContain(text);
+    // What to do, in words: the five questions, and each holding's own word in place of marks.
+    for (const text of ["What asks for a decision", "Where does new money go?", "No target set", "Is anything too big?", ">To do<", "A falling price never does."]) expect(wealth).toContain(text);
+    expect(wealth).not.toContain('class="dots"');
     // The row opens under itself: its price, five checks and what selling would cost in tax.
     const row = await (await get(db, `/wealth/${a}?part=row&person=all`)).text();
     expect(row).toMatch(/^<div class="drop" data-part/);
@@ -227,7 +305,7 @@ describe("dashboard with sample data", () => {
     expect(older).toContain(`href="/accounts/sample-joint?month=${month}#rows" aria-current="true"`);
     // A demat account holds investments: Home shows their value and opens them on Wealth, as does its own page.
     const zerodha = family.slice(family.indexOf("Zerodha (sample)") - 200);
-    expect(zerodha).toMatch(/href="\/wealth\?platform=Zerodha"[^]*?<span class="v">₹[\d,]+<\/span><span class="w muted">holdings/);
+    expect(zerodha).toMatch(/href="\/wealth\?platform=Zerodha"[\s\S]*?<span class="v">₹[\d,]+<\/span><span class="w muted">holdings/);
     expect(await (await get(db, "/accounts/sample-zerodha")).text()).toContain('href="/wealth?platform=Zerodha"');
     expect((await get(db, "/accounts/nope")).status).toBe(404);
     expect((await get(db, "/accounts/sample-joint?month=<script>")).status).toBe(200);
@@ -369,8 +447,6 @@ describe("cash flow", () => {
     expect(await flowsByMonth(db, today, 2, "me", ["spent"])).toMatchObject([{ category: "To family" }]);
     expect(totals(await flowsByMonth(db, today, 2, "parent1"))).toEqual({ "2026-11 earned": 10_000_00, "2026-11 spent": 2_000_00 });
     expect(totals(await flowsByMonth(db, today, 2, "parent2"))).toEqual({ "2026-11 spent": 2_000_00 });
-    expect(await flowTotalsStatement(db, "2026-11-01", "2026-11-30", "me").first()).toMatchObject({ earned: 0, spent: 10_000_00 });
-    expect(await flowTotalsStatement(db, "2026-11-01", "2026-11-30", null).first()).toMatchObject({ earned: 0, spent: 4_000_00 });
     expect((await listTransactions(db, { flow: "spent", personId: "me" })).map((t) => t.amountMinor)).toEqual([-10_000_00]);
     // A category link opens the rows its total counted, under the name the total has.
     expect((await listTransactions(db, { flow: "spent", personId: "me", category: "To family", month: "2026-11" })).map((t) => [t.countedAs, t.countedMinor])).toEqual([["To family", 10_000_00]]);
@@ -381,27 +457,41 @@ describe("cash flow", () => {
     const db = createTestDb();
     await ensurePeople(db, [{ id: "me", displayName: "Me" }]);
     await ensureAccount(db, { id: "sbi", kind: "bank", platform: "SBI", label: "SBI", source: "linked", owners: [{ personId: "me", share: 1 }] });
+    const row = (d: string, paise: number, category: string, at: string, key: string) =>
+      db.prepare("INSERT INTO bank_txns (account_id, txn_date, amount_minor, category, source, dedupe_key, created_at) VALUES ('sbi', ?, ?, ?, 'linked', ?, ?)").bind(d, paise, category, key, at);
+    const morning = (d: string) => `${d}T02:30:00.000Z`;
     await db.batch([
-      ...["2026-12-11", "2026-12-12"].map((d) => db.prepare("INSERT INTO net_worth_daily (as_of, dimension, dim_key, value_inr_paise) VALUES (?, 'total', 'family', 100)").bind(d)),
+      ...["2026-12-11", "2026-12-12"].flatMap((d) => ["family", "me"].map((k) => db.prepare("INSERT INTO seen_nights (as_of, scope_key, value_inr_paise, read_at) VALUES (?, ?, 100, ?)").bind(d, k, `${d}T02:31:00.000Z`))),
       // Paid on the 10th and 12th; both reached Counterfoil on the 12th's run. A third came the night before.
-      ...[["2026-12-10", -100_00, "2026-12-12T02:30:00.000Z", "late"], ["2026-12-12", -200_00, "2026-12-12T02:30:00.000Z", "same"], ["2026-12-11", -400_00, "2026-12-11T02:30:00.000Z", "before"]].map(([d, paise, at, key]) =>
-        db.prepare("INSERT INTO bank_txns (account_id, txn_date, amount_minor, category, source, dedupe_key, created_at) VALUES ('sbi', ?, ?, 'Groceries', 'linked', ?, ?)").bind(d, paise, key, at),
-      ),
+      row("2026-12-10", -100_00, "Groceries", morning("2026-12-12"), "late"),
+      row("2026-12-12", -200_00, "Groceries", morning("2026-12-12"), "same"),
+      row("2026-12-11", -400_00, "Groceries", morning("2026-12-11"), "before"),
+      // A fund bought, a loan paid back, and the bank's sweep deposit giving money back. A statement read that evening is the next night's.
+      row("2026-12-11", -50_00, "Investment", morning("2026-12-12"), "sip"),
+      row("2026-12-11", 20_00, "Redemption", morning("2026-12-12"), "sold"),
+      row("2026-12-11", -900_00, "Return", morning("2026-12-12"), "loan"),
+      row("2026-12-11", 700_00, "Self Transfer", morning("2026-12-12"), "sweep"),
+      row("2026-12-12", -999_00, "Groceries", "2026-12-12T13:00:00.000Z", "evening"),
+      // Months old when it came: history, not the night's news.
+      row("2026-09-01", -999_00, "Groceries", morning("2026-12-12"), "old"),
     ]);
-    expect(await flowTotalsStatement(db, "2026-12-11", "2026-12-12", null, "arrival").first()).toMatchObject({ spent: 300_00 });
-    expect(await flowTotalsStatement(db, "2026-12-12", "2026-12-12", null).first()).toMatchObject({ spent: 200_00 });
+    const night = { earned: 0, spent: 300_00, dividends: 0, invested: -30_00, loans: -900_00, own: 700_00 };
+    expect(await arrivedStatement(db, "2026-12-11", "2026-12-12", null).first()).toEqual(night);
+    expect(await arrivedStatement(db, "2026-12-11", "2026-12-12", "me").first()).toEqual(night);
+    expect(await arrivedStatement(db, "2026-12-12", "2026-12-12", null).first()).toMatchObject({ spent: null });
   });
 
-  it("sets this month beside the average of the full months before it, an empty month counted", () => {
+  it("sets this month beside the middle one of the full months before it, an empty month counted", () => {
     const flow = (month: string, flow: "earned" | "spent" | "invested" | "returned", category: string, totalMinor: number, byTodayMinor = totalMinor) => ({ month, flow, category, totalMinor, byTodayMinor, netMinor: flow === "earned" || flow === "returned" ? totalMinor : -totalMinor, count: 1 });
     const view = moneyView(
-      [flow("2026-08", "spent", "Old", 9_999), flow("2026-09", "earned", "Salary", 900), flow("2026-09", "spent", "Groceries", 300), flow("2026-11", "invested", "Investment", 150), flow("2026-12", "spent", "Travel", 80), flow("2026-12", "spent", "Groceries", 20), flow("2026-12", "earned", "Salary", 60)],
+      // November had a trip: it doesn't make travel, or a month that size, usual. Nothing at all happened in October.
+      [flow("2026-08", "spent", "Old", 9_999), flow("2026-09", "earned", "Salary", 900), flow("2026-09", "spent", "Groceries", 300), flow("2026-11", "earned", "Salary", 1_000), flow("2026-11", "spent", "Travel", 5_000), flow("2026-11", "spent", "Groceries", 200), flow("2026-11", "invested", "Investment", 150), flow("2026-12", "spent", "Travel", 80), flow("2026-12", "spent", "Groceries", 20), flow("2026-12", "earned", "Salary", 60)],
       "2026-12-19",
       3,
     );
-    expect(view.usual).toEqual({ earned: 300, spent: 100, invested: 50, left: 150 });
+    expect(view.usual).toEqual({ earned: 900, spent: 300, invested: 0, left: 600 });
     expect(view.now).toEqual({ earned: 60, spent: 100, invested: 0, left: -40 });
-    expect(view.categories).toEqual([{ category: "Travel", now: 80, usual: 0, usualByToday: 0 }, { category: "Groceries", now: 20, usual: 100, usualByToday: 100 }]);
+    expect(view.categories).toEqual([{ category: "Travel", now: 80, usual: 0, usualByToday: 0 }, { category: "Groceries", now: 20, usual: 200, usualByToday: 200 }]);
     expect(moneyView([], "2026-12-19", 3)).toMatchObject({ usual: null, usualByToday: null, usualMonths: 0 });
 
     // Selling one fund to buy another is no new investing; a loan is neither earned nor spent; a month under way is
@@ -414,6 +504,20 @@ describe("cash flow", () => {
     expect(moved.now).toEqual({ earned: 1_000, spent: 400, invested: 200, left: 400 });
     expect(moved.other).toBe(50);
     expect(different(moved, 5)).toMatchObject([{ category: "Rent", gap: 100 }]);
+  });
+
+  it("holds no yearly bill against a usual month", async () => {
+    const spent = (month: string, category: string, totalMinor: number) => ({ month, flow: "spent" as const, category, totalMinor, byTodayMinor: totalMinor, netMinor: -totalMinor, count: 1 });
+    const view = moneyView([spent("2026-09", "Insurance", 2_000_000), spent("2026-10", "Insurance", 900_000), spent("2026-11", "Medical", 100_000), spent("2026-10", "Medical", 100_000), spent("2026-12", "Insurance", 3_000_000), spent("2026-12", "Medical", 600_000)], "2026-12-21", 3);
+    expect(view.categories.map((c) => [c.category, c.now, c.usual])).toEqual([["Insurance", 3_000_000, 0], ["Medical", 600_000, 100_000]]);
+
+    const db = createTestDb();
+    await seedSampleData(db, today);
+    const account = (await db.prepare("SELECT o.account_id AS id FROM account_owners o JOIN accounts a ON a.id = o.account_id WHERE o.person_id = 'me' AND a.kind = 'bank' LIMIT 1").first<{ id: string }>())!.id;
+    await db.batch(["Insurance", "Medical"].map((tag) => db.prepare("INSERT INTO bank_txns (account_id, txn_date, amount_minor, merchant, category, source, dedupe_key) VALUES (?, ?, -90000000, 'X', ?, 'sbi_xlsx', ?)").bind(account, today, tag, tag)));
+    const said = (await (await get(db, "/?person=me")).text()).match(/(Insurance|Medical) (is [^<]+ over usual|isn&#39;t in a usual month)/g) ?? [];
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.join()).not.toContain("Insurance");
   });
 
   it("shows a month with no rows as zero, and says this month's categories are so far", async () => {
@@ -450,7 +554,7 @@ describe("cash flow", () => {
 describe("dashboard basics", () => {
   it("asks for a collector run when there is no valuation", async () => {
     const html = await (await get(createTestDb(), "/")).text();
-    for (const text of ["No figures yet", 'href="/settings#connections"']) expect(html).toContain(text);
+    for (const text of ["No figures yet", 'href="/settings/connect"']) expect(html).toContain(text);
   });
 
   it("fails closed off localhost, without Access vars, and without an Access token", async () => {
@@ -502,34 +606,6 @@ describe("quick-add forms", () => {
   });
 });
 
-describe("/ingest", () => {
-  const invoice = { invoice_no: "INV-1", invoice_date: "2026-11-30", person: "me", currency: "USD", lines: [{ description: "Work", amount: 1000 }], total: 1000 };
-  const postInvoice = (db: D1Database, token: string | undefined, body: unknown = invoice) =>
-    app.request(
-      "http://localhost/ingest/invoice",
-      { method: "POST", headers: { host: "localhost", "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) },
-      env(db, { INGEST_TOKEN: "test-token" }),
-    );
-
-  it("stores an invoice once, with the bearer token only", async () => {
-    const db = createTestDb();
-    await db.prepare("INSERT INTO people (id, display_name) VALUES ('me', 'Me')").run();
-    expect((await postInvoice(db, undefined)).status).toBe(401);
-    expect((await postInvoice(db, "wrong")).status).toBe(401);
-    expect((await postInvoice(db, "test-token")).status).toBe(201);
-    expect((await postInvoice(db, "test-token")).status).toBe(200);
-    expect((await postInvoice(db, "test-token", { ...invoice, invoice_no: "INV-2", total: 999 })).status).toBe(400);
-    expect(await db.prepare("SELECT amount_minor FROM invoices").first<number>("amount_minor")).toBe(100_000);
-  });
-
-  it("refuses invoices when no token is configured, and stubs statement upload", async () => {
-    const res = await app.request("http://localhost/ingest/invoice", { method: "POST", headers: { host: "localhost" }, body: "{}" }, env(createTestDb()));
-    expect(res.status).toBe(503);
-    const upload = await app.request("http://localhost/ingest/statement", { method: "POST", headers: { host: "localhost" } }, env(createTestDb()));
-    expect(upload.status).toBe(501);
-  });
-});
-
 describe("Ledger helpers", () => {
   it("names who a bank row paid from its narration, and labels days", () => {
     expect(payeeFromNarration("UPI/DR/123456/SAMPLE GROCER/PAY")).toBe("Sample Grocer");
@@ -565,11 +641,11 @@ describe("Ledger helpers", () => {
       { month: "2026-12", day: 2, minor: 100 }, { month: "2026-12", day: 5, minor: 50 },
       { month: "2026-11", day: 1, minor: 200 }, { month: "2026-10", day: 3, minor: 400 },
     ];
-    const { now, usual } = paceOf(days, "2026-12", "2026-12-06", 2);
+    const { now, usual } = paceOf(days, "2026-12", "2026-12-06", ["2026-10", "2026-11"]);
     // Only as far as today, carried over the days with no payment.
     expect(now).toEqual([0, 100, 100, 100, 150, 150]);
     expect(usual!.slice(0, 4)).toEqual([100, 100, 300, 300]);
-    expect(paceOf(days.slice(0, 2), "2026-12", "2026-12-06", 2).usual).toBeNull();
+    expect(paceOf(days.slice(0, 2), "2026-12", "2026-12-06", []).usual).toBeNull();
   });
 
   it("lists what falls due soonest first, each for the people it is about", () => {
@@ -610,6 +686,10 @@ describe("suggestion actions", () => {
     const db = createTestDb();
     expect((await post(db, "/settings/target-mix", { india: "60", us: "20", gold: "10", debt: "5" })).headers.get("location")).toContain("error=");
     expect((await post(db, "/settings/target-mix", { india: "60", us: "20", gold: "10", debt: "10" })).headers.get("location")).toBe("/wealth/mix?added=mix");
+    // Set from Wealth's own question, it goes back there and answers it at once.
+    expect((await post(db, "/settings/target-mix", { india: "0", us: "0", gold: "0", debt: "100", back: "wealth" })).headers.get("location")).toBe("/wealth#decide");
+    expect(await (await get(db, "/wealth")).text()).toMatch(/Debt first|Nothing held yet|No holdings yet/);
+    await post(db, "/settings/target-mix", { india: "60", us: "20", gold: "10", debt: "10" });
     expect(JSON.parse((await db.prepare("SELECT value FROM settings WHERE key = 'target_mix'").first<string>("value"))!)).toEqual({ india: 0.6, us: 0.2, gold: 0.1, debt: 0.1 });
   });
 });

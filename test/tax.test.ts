@@ -22,6 +22,8 @@ describe("income by head", () => {
 
   it("caps old-regime deductions, with higher caps for seniors", () => {
     expect(oldRegimeDeductions({ ded_80c: 200_000, ded_nps: 80_000, ded_health: 40_000, ded_interest: 15_000 }, 40, false)).toBe(150_000 + 50_000 + 25_000 + 10_000);
+    // HRA is typed as the exempt part of it, so it has no cap; interest on a home you live in stops at ₹2 lakh.
+    expect(oldRegimeDeductions({ ded_hra: 240_000, ded_home_loan: 310_000 }, 40, false)).toBe(240_000 + 200_000);
     expect(oldRegimeDeductions({ ded_health: 40_000, ded_interest: 15_000, ded_health_parents: 60_000 }, 65, true)).toBe(40_000 + 15_000 + 50_000);
   });
 
@@ -298,14 +300,14 @@ describe("pay for work", () => {
     const before = await me(db);
     expect(before.payers.map((p) => [p.name, p.amount, p.count, p.work])).toEqual([["Acmecorporation H", 200_000, 2, null], ["Cousin Gift", 5_000, 1, null]]);
     expect([before.receiptsYtd, before.income.normal]).toEqual([0, 0]);
-    expect(before.leftOut.join(" ")).toContain("₹2,05,000 tagged Earnings from 2 payers not yet said to be work or not");
+    expect(before.leftOut.join(" ")).toContain("₹2,05,000 tagged Earnings or Salary from 2 payers not yet said to be work or not");
     await savePayers(db, { personId: "me", payer: before.payers.map((p) => p.key), work: [before.payers[0]!.key] });
     const after = await me(db);
     expect(after.receiptsYtd).toBe(200_000);
     // 2,00,000 over eight full months is 25,000 a month: December to March still to come. Half of it is income.
     expect(after.receiptsAhead).toBeCloseTo(100_000, 6);
     expect(after.slab.professional).toBeCloseTo(150_000, 6);
-    expect(after.leftOut.join(" ")).toContain("₹5,000 tagged Earnings from 1 payer you said is not work");
+    expect(after.leftOut.join(" ")).toContain("₹5,000 tagged Earnings or Salary from 1 payer you said is not work");
     await expect(savePayers(db, { personId: "me", payer: [], work: [] })).rejects.toThrow();
   });
 
@@ -313,10 +315,10 @@ describe("pay for work", () => {
     const db = await paid();
     const add = (date: string, rupees: number, tag: string | null) =>
       db.prepare("INSERT INTO bank_txns (account_id, txn_date, amount_minor, merchant, category, source, dedupe_key) VALUES ('b', ?, ?, 'X', ?, 'sbi_xlsx', ?)").bind(date, rupees * 100, tag, `${date}:${tag}`);
-    await db.batch([add("2026-05-01", 120_000, "Salary"), add("2026-06-01", 45_000, "pension"), add("2026-06-02", 700, null), add("2026-03-30", 99_000, "Salary"), add("2026-06-03", 5_000, "Refund"), add("2026-06-04", 300, "Interest")]);
+    await db.batch([add("2026-05-01", 120_000, "Business"), add("2026-06-01", 45_000, "pension"), add("2026-06-02", 700, null), add("2026-03-30", 99_000, "Business"), add("2026-06-03", 5_000, "Refund"), add("2026-06-04", 300, "Interest")]);
     const p = await me(db);
-    expect(p.otherIn.map((o) => [o.category, o.amount])).toEqual([["Salary", 120_000], ["pension", 45_000], [null, 700]]);
-    expect(p.leftOut.join(" ")).toContain("₹1,20,000 tagged Salary, ₹45,000 tagged Pension, ₹700 without a tag");
+    expect(p.otherIn.map((o) => [o.category, o.amount])).toEqual([["Business", 120_000], ["pension", 45_000], [null, 700]]);
+    expect(p.leftOut.join(" ")).toContain("₹1,20,000 tagged Business, ₹45,000 tagged Pension, ₹700 without a tag");
   });
 
   it("gives a CA sheet for this year or the last, April to March", async () => {

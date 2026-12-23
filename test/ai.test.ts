@@ -76,7 +76,7 @@ describe("fact sheets", () => {
       signal: null,
       card: null,
       analysts: null,
-      news: [{ subject: "ins:3", kind: "news", title: "Stock C wins an order", url: "https://example.test", publisher: "Mint", publishedAt: "2026-12-12T08:00:00Z", matters: 1, topic: "Orders", more: 0 }],
+      news: [{ subject: "ins:3", kind: "news", title: "Stock C wins an order", url: "https://example.test", publisher: "Mint", publishedAt: "2026-12-12T08:00:00Z", matters: 1, tone: null, topic: "Orders", more: 0 }],
     });
     expect(s.facts).toEqual([
       { id: "f1", text: "Share of the family's investments: 12.3%" },

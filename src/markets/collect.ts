@@ -1,3 +1,4 @@
+import { FRSB_SPREAD } from "../analysis/fixedincome";
 import { fundStats } from "../analysis/fundstats";
 import { computeSignal, zoneChanges, type Point, type Zones } from "../analysis/indicators";
 import type { StepOutcome } from "../collector/steps";
@@ -15,6 +16,7 @@ import {
   parseIndexSnapshot,
   parseMarketMood,
   parseMmi,
+  parseMmiPast,
   parseNsiRates,
   parseNsdlFpi,
   parseParticipantOi,
@@ -73,6 +75,10 @@ export const BENCHMARK_FUNDS: Record<string, readonly string[]> = {
 export const INDEX_FUNDS: Record<string, string> = {
   "Nifty 50": "120716", // UTI Nifty 50 Index Fund, direct growth
   "S&P 500": "148381", // Motilal Oswal S&P 500 Index Fund, direct growth (since 2020)
+  // ICICI Prudential Nasdaq 100 Index Fund, direct growth (since October 2021). Motilal's older fund of fund (145552) holds
+  // an exchange fund at its market price and ran up to 20% over the index, so it can't stand in (checked 2026-12-21).
+  "Nasdaq 100": "149219",
+  Gold: "119788", // SBI Gold Fund, direct growth
 };
 /** A liquid fund's return stands in for the risk-free (T-bill) rate in Sharpe and Sortino. */
 // SBI Liquid Fund, direct growth. (Mirae Asset Liquid's old code 118857 stopped publishing NAVs in 2013.)
@@ -402,14 +408,16 @@ export async function recordMarketReadings(db: D1Database, fetcher: Fetcher, las
     }),
     attempt("nsi", async () => {
       // Read only until this quarter's rates are stored: NSI publishes once a quarter and is slow to answer.
-      const stored = await db.prepare("SELECT MAX(as_of) AS q FROM market_daily WHERE metric = 'ss_ppf'").first<string | null>("q");
+      const stored = await db.prepare("SELECT MIN(q) AS q FROM (SELECT MAX(as_of) AS q FROM market_daily WHERE metric IN ('ss_ppf', 'ss_nsc') GROUP BY metric)").first<string | null>("q");
       if (stored !== null && stored >= quarterStart(today)) return 0;
       const n = parseNsiRates(await fetchMarketText(fetcher, MARKET_URLS.nsiSmallSavings, false, NSI_TIMEOUT_MS));
-      return add(n.rates.map((r): Reading => [n.quarterStart, r.metric, r.rate, "nsi"]));
+      return add([...n.rates.map((r): Reading => [n.quarterStart, r.metric, r.rate, "nsi"]), ...(n.bondNsc ? [[n.bondNsc.quarterStart, "frsb", n.bondNsc.rate + FRSB_SPREAD, "nsi"] satisfies Reading] : [])]);
     }),
     attempt("tickertape", async () => {
-      const mmi = parseMmi(await fetchJson(fetcher, MARKET_URLS.tickertapeMmi, { headers: { "User-Agent": BROWSER_USER_AGENT } }));
-      return add([[mmi.date, "mmi", mmi.value, "tickertape"]]);
+      const reply = await fetchJson(fetcher, MARKET_URLS.tickertapeMmi, { headers: { "User-Agent": BROWSER_USER_AGENT } });
+      const mmi = parseMmi(reply);
+      // Today's last: if an earlier day it names is the same date, today's value stands.
+      return add([...parseMmiPast(reply).filter((p) => p.date < mmi.date), mmi].map((p): Reading => [p.date, "mmi", p.value, "tickertape"]));
     }),
   ]);
   if (readings.length > 0) {

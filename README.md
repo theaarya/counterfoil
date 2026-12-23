@@ -60,46 +60,55 @@ To start over, stop the app, delete the `.wrangler` folder and run `npm run samp
 
 ## Use your own data, on your computer
 
-Your data goes into a separate local database and never mixes with the sample.
+```sh
+npm run mine       # then open http://localhost:8787/settings/connect
+```
 
-1. Describe your people and accounts:
+Your data goes into a separate local database and never mixes with the sample. **Add your money** takes it in three ways, and you can mix them:
 
-   ```sh
-   mkdir -p imports
-   cp imports.example.json imports/accounts.json
-   ```
+| You have | Easiest way | What it gives |
+|---|---|---|
+| Mutual funds, anywhere | The CAS (consolidated account statement) PDF from CAMS or KFintech | Every fund with every buy and sale |
+| Shares, ETFs and demat funds at any broker | The eCAS PDF that NSDL or CDSL emails each month | What you hold |
+| Zerodha, Groww, Upstox, Fyers, Tickertape | Sign in on their own site | Holdings, read again every night |
+| Angel One, Dhan, ICICI Direct, HDFC Securities, Kotak, Motilal Oswal, Sharekhan, 5paisa and others | The eCAS, or the broker's holdings file | What you hold |
+| US shares | Sign in to INDmoney, or a holdings file from Vested or another app | What you hold, in dollars |
+| Any bank | The account statement as CSV, Excel or PDF. If it doesn't name the account, type the last 4 digits after the bank | Payments, and the balance where the file shows one |
+| Deposits, gold, cash, EPF, property, loans, insurance | Typed in under **Wealth** | Value by the rate you enter |
 
-   Edit `imports/accounts.json`. Keep one person with the id `me`. `imports/` is ignored by git.
+![Add your money: a file, a sign-in, or by email](docs/screenshots/connect.jpg)
 
-2. Put each account's files in a folder named after its id, such as `imports/broker/`. Unlock any file that has a password first.
+When you have added what you have, press **Work out the figures now**. On your own computer nothing runs by itself at night, so press it again whenever you want fresh prices.
 
-   | `format` | File |
-   |---|---|
-   | `zerodha_tradebook` | Tradebook CSV from Zerodha Console, shares or funds |
-   | `sbi_xlsx` | SBI account statement, `.xlsx` |
-   | `dcb_pdf` | DCB Bank account statement, `.pdf` |
+- **PDFs are opened in your browser.** The password never leaves your device. Your name, PAN and email are dropped from a CAS there too.
+- **Nothing is counted twice.** The same file can be added again, periods can overlap, and a fund that is in both a CAS and a broker sign-in counts once.
+- **Rows that can't be proved are refused.** A statement whose balances don't add up is turned away with a reason.
 
-3. Import, start the app and start a nightly run:
+### From files, by command
 
-   ```sh
-   npm run import     # safe to run again: rows already there are left out
-   npm run mine       # then open http://localhost:8787
-   curl http://localhost:8787/cdn-cgi/handler/scheduled     # in a second terminal
-   ```
+For many files at once, `npm run import` reads folders. Copy `imports.example.json` to `imports/accounts.json`, describe your people and accounts (keep one person with the id `me`), and put each account's unlocked files in `imports/<account id>/`. It takes `zerodha_tradebook` (CSV), `sbi_xlsx` and `dcb_pdf`; for every other format use the page. `imports/` is ignored by git.
 
-Deposits, gold, cash, EPF, property, loans and insurance are typed in under **Wealth**. On your own computer nothing runs by itself at night, so use the `curl` line whenever you want fresh prices.
+## Connections
 
-Another bank needs one small parser in [`src/importers`](src/importers) that returns the same rows as [`sbi.ts`](src/importers/sbi.ts).
+- **Sign-ins** use each company's official MCP server: [INDmoney](https://www.indmoney.com/mcp), Zerodha, Groww, Upstox, Fyers and Tickertape. Counterfoil calls only tools that read holdings. Some end the sign-in after a day (Fyers) or up to a week (Zerodha); what you hold then stays as last read until you sign in again. Check each one's terms: INDmoney's [allow](https://www.indmoney.com/terms-of-services) personal, non commercial use.
+- ⚠ **Not yet tried with real accounts:** the Zerodha, Groww, Upstox, Fyers and Tickertape sign-ins. A broker may also refuse an address it doesn't know. The files work either way. If one fails, please open an issue with the message shown, and no account details.
+- **Banks** have no sign-in. In India live bank data goes through account aggregators, which serve registered companies only. Use statements, or have them emailed to you.
+- **Another broker with an MCP server** is an entry in [`src/sources/connection.ts`](src/sources/connection.ts), if its server registers apps by itself.
 
-## Live connections
+### Statements by email
 
-- **INDmoney** is built in through its official [MCP server](https://www.indmoney.com/mcp). You sign in on their site, and Counterfoil asks for read access only. Connect it under Settings. Their [terms](https://www.indmoney.com/terms-of-services) allow personal, non commercial use.
-- **Banks** have no live connection here. If you have a source of your own that you are allowed to use, the database already has a place for it: store accounts and rows with `source = 'linked'` and add the connection beside INDmoney in [`src/sources`](src/sources).
+Once Counterfoil runs on your domain (below), statements can come in by themselves:
+
+1. In Cloudflare, open **Email Routing** for your domain and send an address that is hard to guess, such as `statements-7f3k@your-domain`, to the `counterfoil` Worker.
+2. In Gmail, add that address under **Forwarding**. Gmail's code shows up on the **Add your money** page.
+3. Make a Gmail filter for your banks' and CAS emails that forwards to it.
+
+Each attachment waits on the page until you open it, since anyone who learns the address could write to it. Counterfoil never reads your mailbox. Files up to 1.9 MB are kept, 40 at a time, and deleted once added or dropped.
 
 ## How it works
 
 ```
- your statements    INDmoney (read only)    public market data
+ files and email     brokers (read only)    public market data
         \                  |                  /
          v                 v                 v
       nightly run: one small step per source, each with its own retry
@@ -119,7 +128,7 @@ It is one Cloudflare Worker in TypeScript, made to fit the Workers Free plan. Mo
 
 ## What it decides, and what it refuses to do
 
-- It never moves money or places an order. Connections use an allowlist of read tools ([`src/indmoney/client.ts`](src/indmoney/client.ts)).
+- It never moves money or places an order. Connections call only tools that read holdings ([`src/sources/brokers.ts`](src/sources/brokers.ts), [`src/indmoney/client.ts`](src/indmoney/client.ts)).
 - It does not forecast prices.
 - It suggests a step only when a rule passed a backtest, or when the gain is plain arithmetic such as idle cash, fees or tax saved. Each suggestion shows its rule, its cost and what would change it.
 - A model may write short notes from a sheet of percentages and headlines. The sheet has no rupee amounts, names or account numbers. Code then drops any line whose number is not in the facts it cites, that cites nothing, or that uses advice words ([`src/ai/check.ts`](src/ai/check.ts)). An answer to a typed question may keep one kind of line without a citation: a plain one with no figure in it.
@@ -146,7 +155,7 @@ The evidence is in [`rules/README.md`](rules/README.md) and the full reports in 
 
 This puts Counterfoil on your own domain, behind your own sign in, with a run at 8 am India time. ⚠ These steps have not been tested from a fresh copy of this repository.
 
-1. Create a D1 database and a KV namespace, and a Cloudflare Access application for your domain that lets in your email only. Let `/mcp`, `/oauth/*`, `/.well-known/*` and `/ingest/invoice` skip Access, since they check access themselves.
+1. Create a D1 database and a KV namespace, and a Cloudflare Access application for your domain that lets in your email only. Let `/mcp`, `/oauth/*` and `/.well-known/*` skip Access, since they check access themselves.
 2. Replace every `<placeholder>` in [`wrangler.jsonc`](wrangler.jsonc).
 3. Create the tables and deploy:
 
@@ -155,13 +164,11 @@ This puts Counterfoil on your own domain, behind your own sign in, with a run at
    npx wrangler deploy --env prod
    ```
 
-4. Optional secrets, each set with `npx wrangler secret put <NAME> --env prod`:
+4. Optional secret, set with `npx wrangler secret put <NAME> --env prod`:
 
    | Name | For |
    |---|---|
-   | `INGEST_TOKEN` | Posting invoices to `/ingest/invoice` |
    | `GEMINI_API_KEY` | Sorting public headlines with a model. Without it, rules sort them |
-   | `VAPID_PRIVATE_KEY` | Phone notifications. `npm run push:keys` makes and sets it |
 
 Only deploy `prod`. The other two environments have no sign in and answer to your own computer only.
 
@@ -182,8 +189,10 @@ Only deploy `prod`. The other two environments have no sign in and answer to you
 - The backtests cover one 19 year period and two countries. The fund test uses only funds that still exist.
 - AI notes appear only on Cloudflare, since the model runs there. The checks catch wrong numbers, bad citations and listed advice words. They can't catch every misleading sentence.
 - Some market sources are unofficial or for personal use only. Read their terms before any other use. They are listed in [`src/markets/sources.ts`](src/markets/sources.ts).
-- The INDmoney sign in is stored in your database as issued, so keep access to that database tight.
-- Statements are imported with a command. There is no upload page.
+- Broker sign-ins are stored in your database as issued, so keep access to that database tight.
+- The CAS reader is tested on made up statements only. MF Central statements, and PDFs saved again or printed to PDF, are not read. An old `.xls` file has to be saved as `.xlsx` first.
+- A holdings file or sign-in gives value and gain. A yearly return and the tax on a sale need trades: a CAS from CAMS or KFintech, or a tradebook.
+- Interest rates are shown as the bank states them, not as the slightly higher yield that compounding gives.
 
 ## Who built it
 
@@ -193,4 +202,4 @@ Built by Aarya Shah.
 
 [AGPL-3.0](LICENSE). You can use, change and share it. If you run a changed version as a service for others, you share your changes too.
 
-The fonts keep their own licence ([`public/fonts/OFL.txt`](public/fonts/OFL.txt)). Fund holdings come from Capital Friends' open data (CC BY 4.0), credited in the app.
+The fonts keep their own licence ([`public/fonts/OFL.txt`](public/fonts/OFL.txt)). Fund holdings come from Capital Friends' open data (CC BY 4.0), credited in the app. CAS statements are read with [casparser-js](https://www.npmjs.com/package/@chikatina/casparser-js) (MIT).

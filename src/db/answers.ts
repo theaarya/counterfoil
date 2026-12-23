@@ -3,7 +3,7 @@ import { UNTAGGED, moneyView } from "../analysis/money";
 import { duesFor, mergeDues, taxDues, upcomingDues } from "../dashboard/attention";
 import { categoryLabel, dayMonth, dueIn, inr, monthYear } from "../dashboard/format";
 import { addMonths } from "../lib/dates";
-import { familyAdvice, SPEND_MONTHS } from "./advice";
+import { familyAdvice, USUAL_MONTHS } from "./advice";
 import { flowsByMonth, netWorthSnapshot } from "./queries";
 
 // Questions about amounts, answered by Counterfoil itself for whoever the page is on, Me or Family. The model is never given a
@@ -77,7 +77,7 @@ export async function ownAnswer(db: D1Database, question: string, today: string,
     lines.push(...worth.byAssetClass.slice(0, KINDS_SHOWN).map((k) => `${k.label}: ${inr(k.valueInrPaise)}`));
   }
   if (spending) {
-    const view = moneyView(flows, today, SPEND_MONTHS);
+    const view = moneyView(flows, today, USUAL_MONTHS);
     const inMonth = then.filter((f) => f.month === month);
     const asked = new Set(wordsOf(question));
     const tags = [...new Set([...view.categories.map((c) => c.category), ...inMonth.map((f) => f.category)])];

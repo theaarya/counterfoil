@@ -29,6 +29,7 @@ export function gather(db: D1Database): D1Database {
       return Promise.all(group.map(alone));
     }
     let from = 0;
+    // biome-ignore lint/suspicious/noAssignInExpressions: a running total, added up as it is read.
     for (const w of group) w.done(results.slice(from, (from += w.statements.length)));
   };
   const ask = (statements: D1PreparedStatement[]) =>

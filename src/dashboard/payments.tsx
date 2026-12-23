@@ -34,7 +34,17 @@ const Pill: FC<{ t: ListedTxn }> = ({ t }) => {
   );
 };
 
-const Row: FC<{ t: ListedTxn; currency: string; showAccount: boolean }> = ({ t, currency, showAccount }) => {
+/** What a row says once it is open, besides its own facts. */
+interface More {
+  /** Leads on to every payment with the same payee. */
+  payees?: boolean;
+  /** What else was paid that day, to help place a payment nobody named. */
+  sameDay?: ReadonlyMap<string, readonly ListedTxn[]>;
+}
+const SAME_DAY_SHOWN = 5;
+
+const Row: FC<{ t: ListedTxn; currency: string; showAccount: boolean } & More> = ({ t, currency, showAccount, payees, sameDay }) => {
+  const beside = sameDay?.get(t.txnDate)?.filter((x) => x.id !== t.id) ?? [];
   const amount = `${t.amountMinor > 0 ? "+" : ""}${money(t.amountMinor > 0 ? t.amountMinor : -t.amountMinor, currency)}`;
   return (
     <details class="tx" id={`p-${t.id}`}>
@@ -73,12 +83,29 @@ const Row: FC<{ t: ListedTxn; currency: string; showAccount: boolean }> = ({ t, 
             <dd class="fig">{inr(t.countedMinor)}</dd>
           </>
         ) : null}
+        {sameDay ? (
+          <>
+            <dt>Same day</dt>
+            <dd>
+              {beside.length === 0 ? "Nothing else was spent" : beside.slice(0, SAME_DAY_SHOWN).map((x, i) => <>{i > 0 ? ", " : ""}{payee(x)} <span class="fig">{money(Math.abs(x.amountMinor), currency)}</span></>)}
+              {beside.length > SAME_DAY_SHOWN ? ` and ${beside.length - SAME_DAY_SHOWN} more` : null}
+            </dd>
+          </>
+        ) : null}
+        {payees && t.flow !== "transfer" && !t.transferGroup ? (
+          <>
+            <dt>Payee</dt>
+            <dd>
+              <a class="link" href={`/cash/payee/${t.id}`}>Every payment<Ico name="right" /></a>
+            </dd>
+          </>
+        ) : null}
       </dl>
     </details>
   );
 };
 
-export const TxnList: FC<{ rows: ListedTxn[]; today: string; currency?: string; showAccount?: boolean; empty?: string }> = ({ rows, today, currency = "INR", showAccount = true, empty = "No payments." }) => {
+export const TxnList: FC<{ rows: ListedTxn[]; today: string; currency?: string; showAccount?: boolean; empty?: string } & More> = ({ rows, today, currency = "INR", showAccount = true, empty = "No payments.", payees, sameDay }) => {
   if (rows.length === 0) return <p class="empty">{empty}</p>;
   const days: { date: string; rows: ListedTxn[] }[] = [];
   for (const t of rows) {
@@ -95,7 +122,7 @@ export const TxnList: FC<{ rows: ListedTxn[]; today: string; currency?: string; 
             {day.rows.length > 1 ? <span class="fig">{money(Math.abs(day.rows.reduce((sum, t) => sum + t.amountMinor, 0)), currency)}</span> : null}
           </header>
           {day.rows.map((t) => (
-            <Row t={t} currency={currency} showAccount={showAccount} />
+            <Row t={t} currency={currency} showAccount={showAccount} payees={payees} sameDay={sameDay} />
           ))}
         </section>
       ))}

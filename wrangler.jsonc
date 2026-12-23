@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // One Worker: dashboard, /mcp and /ingest/* routes, a daily cron and the collector Workflow.
+  // One Worker: dashboard, /mcp, a daily cron and the collector Workflow.
   // Everything lives under env.dev, env.mine and env.prod; there is no top-level deploy target.
   // Values in <angle brackets> are placeholders: see "Run it every night on Cloudflare" in README.md.
   "name": "counterfoil",
@@ -14,6 +14,8 @@
   // Half the code to read each time the Worker starts, and to hold while it runs.
   "minify": true,
   // Self-hosted fonts (public/fonts, OFL). Matching paths are served before the Worker runs; nothing private lives here.
+  // The PDF reader (public/pdf.js) is built before every dev and deploy.
+  "build": { "command": "node scripts/build-pdf.mjs", "watch_dir": "src" },
   "assets": { "directory": "./public" },
   "env": {
     // dev: sample data, LOCAL ONLY (`npm run dev`). Never deploy it: it has no login.
@@ -70,9 +72,7 @@
         // Zero Trust team domain (issuer; certs at /cdn-cgi/access/certs), the Access app's AUD tag, and the one email let in.
         "ACCESS_TEAM_DOMAIN": "https://<your-team>.cloudflareaccess.com",
         "ACCESS_AUD": "<your-access-application-aud>",
-        "ACCESS_EMAIL": "<your-email>",
-        // Phone notifications name it as the sender (VAPID); the key is the VAPID_PRIVATE_KEY secret.
-        "APP_ORIGIN": "https://<your-domain>"
+        "ACCESS_EMAIL": "<your-email>"
       },
       // Workers AI for the notes and questions (src/ai). Prod only: dev runs --local, which has no AI.
       "ai": { "binding": "AI" },
@@ -87,8 +87,11 @@
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<your-kv-namespace-id>" }],
       // A page makes several back-to-back queries, so it helps to run the Worker beside the database:
       // set "placement" to the region D1 chose if that is far from you.
-      // Put the domain behind Cloudflare Access; let machine paths (/mcp, /oauth/*, /.well-known/*,
-      // /ingest/invoice) skip Access, since they keep their own auth.
+      // The Worker itself. Placement holds only for requests, not for the nightly run, and Google refuses some of the
+      // places that run lands in: its one question to Google goes through here (src/ai/decide.ts).
+      "services": [{ "binding": "SELF", "service": "counterfoil" }],
+      // Put the domain behind Cloudflare Access; let machine paths (/mcp, /oauth/*, /.well-known/*) skip Access,
+      // since they keep their own auth.
       "routes": [{ "pattern": "<your-domain>", "custom_domain": true }],
       // Only the custom domain, so Access can't be skipped through workers.dev or a version's preview URL.
       "workers_dev": false,

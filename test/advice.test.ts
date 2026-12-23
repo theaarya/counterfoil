@@ -102,8 +102,8 @@ describe("checkup and the week", () => {
     expect(by.mix).toMatchObject({ pass: null, value: "not set" });
   });
 
-  it("splits a change into prices, money in, money out and the rest, which always add up to it", () => {
-    const facts: PeriodFacts = { from: "2026-12-05", to: "2026-12-12", netWorth: 1_030_000, netWorthBefore: 1_000_000, earned: 50_000, spent: 26_000, added: 0, marketMove: 6_000, heldBefore: 400_000, nifty: 25_922, niftyBefore: 25_691, moves: [{ name: "A", move: 900 }, { name: "B", move: -2_200 }, { name: "C", move: 100 }], dividends: 0 };
+  it("splits a change into prices, money in, money out, what is on its way and the rest, which always add up to it", () => {
+    const facts: PeriodFacts = { from: "2026-12-05", to: "2026-12-12", netWorth: 1_030_000, netWorthBefore: 1_000_000, earned: 50_000, spent: 26_000, added: 0, marketMove: 6_000, heldBefore: 400_000, settling: 0, loans: 0, own: 0, nifty: 25_922, niftyBefore: 25_691, moves: [{ name: "A", move: 900 }, { name: "B", move: -2_200 }, { name: "C", move: 100 }], dividends: 0 };
     // A loan added this week is new to Counterfoil, not a loss.
     const withLoan = periodOf({ ...facts, netWorth: 630_000, added: -400_000 });
     expect([withLoan.change, withLoan.added, withLoan.other]).toEqual([-370_000, -400_000, 0]);
@@ -111,7 +111,10 @@ describe("checkup and the week", () => {
     expect(w).toMatchObject({ change: 30_000, prices: 6_000, other: 0, investments: 0.015 });
     expect(w.nifty).toBeCloseTo(0.009, 3);
     expect(w.moves.map((m) => m.name)).toEqual(["B", "A"]);
-    // A loan taken lifts net worth's cash without being earned or a market move: it shows as the rest.
+    // A loan paid back, money on its way into a fund and a sweep into the bank's deposit each have a line of their own.
+    const busy = periodOf({ ...facts, netWorth: 895_000, loans: -80_000, settling: -5_000, own: -50_000 });
+    expect(busy).toMatchObject({ change: -105_000, loans: -80_000, settling: -5_000, own: -50_000, other: 0 });
+    // What nothing explains shows as the rest.
     expect(periodOf({ ...facts, netWorth: 1_130_000 })).toMatchObject({ change: 130_000, prices: 6_000, other: 100_000 });
     expect(periodOf({ ...facts, netWorthBefore: null })).toMatchObject({ change: null, other: null });
   });
@@ -136,7 +139,7 @@ describe("facts from the database", () => {
       accounts: [],
       assets: { manual: [], own: [], deposits: [], ious: [], policies: [], reported: [] },
       snapshot,
-      spend: ["2026-09", "2026-10", "2026-11"].map((month) => ({ month, flow: "spent" as const, category: "", totalMinor: 50_000 * 100, byTodayMinor: 50_000 * 100, netMinor: -(50_000 * 100), count: 1 })),
+      flows: ["2026-09", "2026-10", "2026-11"].map((month) => ({ month, flow: "spent" as const, category: "", totalMinor: 50_000 * 100, byTodayMinor: 50_000 * 100, netMinor: -(50_000 * 100), count: 1 })),
     };
     const { facts } = buildAdvice({ batch: [], tax: null }, ctx);
     expect(facts.liquid).toBe(500_000);
@@ -176,7 +179,7 @@ describe("facts from the database", () => {
       accounts: [],
       assets: { manual: [], own: [], deposits: [], ious: [], reported: [], policies: [{ ...policy, renewalDate: "2026-12-01" }] },
       snapshot,
-      spend: ["2026-09", "2026-10", "2026-11"].flatMap((month) => [
+      flows: ["2026-09", "2026-10", "2026-11"].flatMap((month) => [
         { month, flow: "spent" as const, category: "Groceries", totalMinor: 50_000_00, byTodayMinor: 50_000_00, netMinor: -(50_000_00), count: 1 },
         { month, flow: "spent" as const, category: "Tax", totalMinor: 30_000_00, byTodayMinor: 30_000_00, netMinor: -(30_000_00), count: 1 },
       ]),

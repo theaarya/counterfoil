@@ -116,6 +116,7 @@ export function periodResult(lines: readonly Line[], from: string, to: string, p
   const span = firstDay && lastDay ? daysBetween(firstDay, lastDay) : 0;
   let most = start;
   let inNow = start;
+  // biome-ignore lint/suspicious/noAssignInExpressions: a running total, added up as it is read.
   for (const [, paise] of moves) most = Math.max(most, (inNow += paise));
   const gain = end + moneyOut - start - moneyIn;
 
@@ -142,30 +143,41 @@ export function periodResult(lines: readonly Line[], from: string, to: string, p
   };
 }
 
-/** Value at each date beside the same money in an index fund, for the chart. Dates must rise; the first is the start. */
-export function periodPath(lines: readonly Line[], dates: readonly string[], price: UnitPrice, index: IndexPrice): { date: string; paise: number; indexPaise: number | null }[] {
+/** A point of the chart: the value, and what the same money would be in each index fund (null where one has no price yet). */
+export interface PathPoint {
+  date: string;
+  paise: number;
+  index: Record<string, number | null>;
+}
+
+/** Value at each date beside the same money in the index funds, for the chart. Dates must rise; the first is the start. */
+export function periodPath(lines: readonly Line[], dates: readonly string[], price: UnitPrice, indices: Record<string, IndexPrice>): PathPoint[] {
   const from = dates[0];
   const to = dates[dates.length - 1];
   if (!from || !to) return [];
   const kept = lines.filter((l) => valueOn(l, from, price) !== undefined && valueOn(l, to, price) !== undefined);
   const moves = kept.flatMap((l) => l.moves).filter((m) => m.date > from && m.date <= to).sort((a, b) => a.date.localeCompare(b.date));
-  const startNav = index(from);
   const start = kept.reduce((s, l) => s + (valueOn(l, from, price) ?? 0), 0);
-  let units: number | null = start === 0 ? 0 : startNav === undefined ? null : start / startNav;
-  let next = 0;
-  return dates.map((date) => {
-    for (; next < moves.length && (moves[next] as Move).date <= date; next++) {
-      const m = moves[next] as Move;
-      const nav = index(m.date);
-      units = units === null || nav === undefined ? null : units + m.paise / nav;
-    }
-    const nav = index(date);
-    return {
-      date,
-      paise: Math.round(kept.reduce((s, l) => s + (valueOn(l, date, price) ?? 0), 0)),
-      indexPaise: units === null || nav === undefined ? null : Math.round(units * nav),
-    };
-  });
+  const worthIn = (nav: IndexPrice): (number | null)[] => {
+    const startNav = nav(from);
+    let units: number | null = start === 0 ? 0 : startNav === undefined ? null : start / startNav;
+    let next = 0;
+    return dates.map((date) => {
+      for (; next < moves.length && (moves[next] as Move).date <= date; next++) {
+        const m = moves[next] as Move;
+        const paid = nav(m.date);
+        units = units === null || paid === undefined ? null : units + m.paise / paid;
+      }
+      const now = nav(date);
+      return units === null || now === undefined ? null : Math.round(units * now);
+    });
+  };
+  const same = Object.entries(indices).map(([name, nav]) => [name, worthIn(nav)] as const);
+  return dates.map((date, i) => ({
+    date,
+    paise: Math.round(kept.reduce((s, l) => s + (valueOn(l, date, price) ?? 0), 0)),
+    index: Object.fromEntries(same.map(([name, worth]) => [name, worth[i] ?? null])),
+  }));
 }
 
 export interface InvestedMonth {

@@ -1,5 +1,7 @@
 import { parseCsv, stripBom } from "../lib/csv";
-import { parseZerodhaTradebook } from "./zerodha";
+import { FileError, findColumns } from "./table";
+import { withOrdinalKeys } from "./types";
+import { isZerodhaTradebook, parseZerodhaGrid, parseZerodhaTradebook, type ZerodhaTrade } from "./zerodha";
 
 // Trades pasted as text: Zerodha's tradebook export, or a plain sheet with Date, Symbol, Type, Units and Price.
 
@@ -65,4 +67,49 @@ export function parseTrades(text: string): PlainTrade[] {
     if (cell("symbol") === "" || !(units > 0) || !(free ? price >= 0 : price > 0) || !Number.isFinite(fees)) throw new Error(`Line ${i + 2}: symbol, units or price is missing`);
     return { date, symbol: cell("symbol"), kind, units, price, fees };
   });
+}
+
+// A broker's own trades or orders file, by its headings. Shares and funds in India carry an ISIN, which says for certain what was traded.
+const FILE_COLUMNS = {
+  date: /^(trade|order|execution|transaction)? ?date\b|^execution date/,
+  isin: /^isin/,
+  symbol: /^(symbol|trading ?symbol|scrip( code| name)?|stock symbol)$/,
+  name: /(stock|company|scheme|security|fund|scrip) ?name|^(name|company|scheme|security|instrument)$/,
+  side: /^(trade |order |transaction )?type$|^side$|buy ?\/? ?sell|^action$/,
+  units: /^(quantity|qty|units|shares|traded (quantity|qty)|executed (quantity|qty))\b/,
+  price: /^(price|nav|rate|trade price|average price|avg price|traded price)\b/,
+  value: /^(value|amount|trade value|total value)\b/,
+  status: /status$/,
+  id: /^(trade|exchange order|order) ?(id|no|number)$/,
+} as const;
+
+const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
+const FUND_ISIN = /^INF/;
+
+export function isTradeFile(grid: string[][]): boolean {
+  return isZerodhaTradebook(grid) || findColumns(grid, FILE_COLUMNS, ["date", "side", "units"]) !== null;
+}
+
+/** Buys and sales from a broker's file. Orders that didn't go through are left out. */
+export function parseTradeFile(grid: string[][]): ZerodhaTrade[] {
+  if (isZerodhaTradebook(grid)) return parseZerodhaGrid(grid);
+  const found = findColumns<keyof typeof FILE_COLUMNS>(grid, FILE_COLUMNS, ["date", "side", "units"]);
+  if (!found || (found.at.price === undefined && found.at.value === undefined)) throw new FileError("This trades file needs columns for the date, buy or sell, the quantity and the price.");
+  if (found.at.isin === undefined) throw new FileError("This trades file has no ISIN column, so what was traded can't be told for certain. Add the trades under Wealth, Buys and sales, or add the broker's holdings file.");
+  const rows = grid.slice(found.row + 1).flatMap((cells, i): Omit<ZerodhaTrade, "dedupeKey">[] => {
+    const cell = (c: keyof typeof FILE_COLUMNS) => (cells[found.at[c] ?? -1] ?? "").trim();
+    const isin = cell("isin").toUpperCase();
+    if (!ISIN.test(isin)) return [];
+    if (cell("status") !== "" && !/execut|complete|success|traded|allot/i.test(cell("status"))) return [];
+    const date = readDate(cell("date").replace(/[ T,]+\d{1,2}:\d{2}.*$/, ""));
+    const side = KIND_WORDS[cell("side").toLowerCase()];
+    const quantity = Math.abs(readNumber(cell("units")));
+    const value = Math.abs(readNumber(cell("value")));
+    const price = found.at.price !== undefined ? readNumber(cell("price")) : value / quantity;
+    if (!date || (side !== "buy" && side !== "sell") || !(quantity > 0) || !(price > 0)) throw new FileError(`Row ${found.row + i + 2} of this file couldn't be read, so nothing was added.`);
+    const id = cell("id");
+    return [{ symbol: cell("symbol") || cell("name") || isin, isin, segment: FUND_ISIN.test(isin) ? "MF" : "EQ", exchange: /bse/i.test(cells.join(" ")) ? "BSE" : "NSE", series: "", side, tradeDate: date, executedAt: null, quantity, price, amountMinor: Math.round(quantity * price * 100), tradeId: id, orderId: id }];
+  });
+  if (rows.length === 0) throw new FileError("No completed trades were found in this file.");
+  return withOrdinalKeys(rows, (t) => `file:${t.isin}:${t.tradeDate}:${t.side}:${t.quantity}:${t.price}:${t.tradeId}`).map(({ row, key }) => ({ ...row, dedupeKey: key }));
 }

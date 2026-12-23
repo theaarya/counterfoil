@@ -1,24 +1,29 @@
+import { plainName } from "../ai/questions";
 import { type Context, Hono } from "hono";
 import { csrf } from "hono/csrf";
 import type { Child } from "hono/jsx";
 import { caseAgainst, PRESETS } from "../ai/questions";
-import { checkup, idleCash, periodOf, weekNotes } from "../analysis/advice";
+import { currentMix, checkup, idleCash, periodOf, weekNotes } from "../analysis/advice";
 import { overInsuredLimit } from "../analysis/insurance";
 import { checkHoldings } from "../analysis/checks";
-import { moneyView, paceOf } from "../analysis/money";
+import { meanings, questions } from "../analysis/decide";
+import { newsTone } from "../analysis/news";
+import { threeViews } from "../analysis/reading";
+import { fullMonths, moneyFlow, moneyView, paceOf } from "../analysis/money";
+import { byPayee, loansByPerson } from "../analysis/payees";
 import { regularBuys } from "../analysis/sips";
 import { taxYearOf } from "../analysis/tax";
 import { requireAccess } from "../auth/guard";
-import { buildAdvice, cashPosition, clearCardState, fxStatement, holdingFacts, monthlyLiving, readAdvice, saveCardState, saveTargetMix, SPEND_MONTHS, targetMix } from "../db/advice";
+import { buildAdvice, cashPosition, clearCardState, fxStatement, holdingFacts, monthlyLiving, readAdvice, saveCardState, saveTargetMix, USUAL_MONTHS, targetMix } from "../db/advice";
 import { aiSummary, ask, askInput, askNote, compareView, latestNote, nightChanges, recentAsks, vote, voteInput } from "../db/ai";
-import { activeDevices, pushPublicKey, savePushSubscription, sendTestPush, subscriptionInput, turnOffPush } from "../db/alerts";
 import { addCash, addClaim, addDeposit, addGoldItem, addIou, addPolicy, correctTyped, isTypedKind, takeOffTyped } from "../db/assets";
 import { checkBuy, searchFunds } from "../db/check";
 import { addDecision, answerCheck, dueChecks, listDecisions, parseSubject, removeDecision } from "../db/decisions";
-import { analystView, closesOf, closesStatement, flowMonths, fundOverlap, fundScorecard, holdingSignal, holdingsNews, latestReadings, marketOverview, newsFor, overlapData, type MarketOverview } from "../db/markets";
+import { analystView, closesOf, closesStatement, flowMonths, fundOverlap, fundScorecard, holdingSignal, holdingsNews, latestReadings, marketOverview, moodHistory, newsFor, overlapData, weekTones, type MarketOverview } from "../db/markets";
 import { gather } from "../db/gather";
+import { payeeParts } from "../db/payees";
 import { buildNeeds, readNeeds } from "../db/needs";
-import { answerPeriod, FAMILY, loadPortfolio, monthsInvested, periodTable } from "../db/periods";
+import { answerPeriod, FAMILY, loadPortfolio, MAIN_INDEX, monthsInvested, periodTable } from "../db/periods";
 import { addOwnBalance, addTrade, closeOwnBalance, pasteTrades, removeTypedTrade, tradeForm, updateOwnBalance, type TradesAdded } from "../db/portfolio";
 import { readPrefs, saveKinds, saveLimits } from "../db/prefs";
 import {
@@ -33,7 +38,6 @@ import {
   holdingDetail,
   holdingsOn,
   investmentKeys,
-  listInvoices,
   listTrades,
   listTransactions,
   netWorthHistory,
@@ -46,9 +50,12 @@ import {
 import { addTaxEntry, removeTaxEntry, saleOf, savePayers, saveTaxProfile, taxPosition, taxSheet } from "../db/tax";
 import { readWatching, saveWatching } from "../db/watching";
 import { changeTag, tagChoice, undoTag, type TaggedRow } from "../db/tags";
-import { addDays, addMonths, istDate } from "../lib/dates";
+import { addDays, addMonths, istDate, nowIso } from "../lib/dates";
 import { FormError, formError, isCalendarDate } from "../lib/inputs";
-import { seriesKey } from "../markets/collect";
+import { addFile, parsePdfRead } from "../db/files";
+import { forwardingCheck, inboxFile, settleFile, sha256, waitingFiles } from "../db/inbox";
+import { FileError } from "../importers/table";
+import { INDEX_FUNDS, seriesKey } from "../markets/collect";
 import { FUND_DATA } from "../markets/sources";
 import { safeErrorText } from "../sources/pull";
 import { connectFlash, connectionsView } from "../sources/routes";
@@ -63,18 +70,19 @@ import { front, lookOf, nameFor, opensOnFamily, personChoice, saveLook, saveNeed
 import { HomePage, NeedsBoard, WorthCard } from "./home";
 import { AskMore } from "./layout";
 import { DirectionPage, FlowsMarketPage, MarketNewsPage, MarketsPage, MoodPage, SignalsPage, ValuePage } from "./markets";
-import { BankSection, FlowsPage, MonthsPage, SpendingBody, SpendingPage, TagPage } from "./money";
+import { BankSection, FlowsPage, MonthsPage, PayeePage, PayeesList, PayeesPage, PeoplePage, SpendingBody, SpendingPage, TagPage } from "./money";
 import { AccountPage, AddForm, AddSection, DueSections, Flash, HealthPage, HoldingPage, OtherAssets, parseRange, PoliciesSection, positions, RANGES, returnLabel, returnsScope, Section, type Position } from "./pages";
-import { payee } from "./payee";
+import { isKind, payee } from "./payee";
 import { TagData } from "./payments";
-import { CheckPage, DecisionsPage, InvestedSection, OwnBalanceForm, ReturnsPage, type CheckAsk } from "./portfolio";
-import { HoldingResearch, PortfolioSummary } from "./research";
+import { CheckPage, DecisionsPage, InvestedSection, OwnBalanceForm, ReturnsPage, SameMoney, type CheckAsk } from "./portfolio";
+import { fundRecord, HoldingResearch, Readings } from "./research";
+import { ConnectPage } from "./connect";
 import { SettingsPage } from "./settings";
 import { tagLook } from "./tags";
 import { NamesPage, RulesPage, SellPage, SheetsPage, TaxPage, TypedPage, type HoldingSale } from "./tax";
 import { TaxSheetPage } from "./taxsheet";
 import { PolicyFields } from "./typed";
-import { AssetsPage, CheckLines, FundsPage, HoldingFacts, HoldingRowPart, InsidePage, InsurancePage, InvestmentsPage, PriceLine, ReturnsTop, SipsPage, TradesPage, WatchForm, WatchingSection, type HoldingLook } from "./wealth";
+import { AssetsPage, CheckLines, FundsPage, HoldingFacts, HoldingRowPart, InsidePage, InsurancePage, InvestmentsPage, PriceLine, ReturnsTop, SamePicture, SipsPage, TradesPage, WatchForm, WatchingSection, type HoldingLook } from "./wealth";
 
 // Server-rendered pages. Every number comes from precomputed tables (net_worth_daily, holdings_daily, returns,
 // balances_daily) and small sums over them; handlers only read and render. `?part=` asks for one piece of a page, which
@@ -98,7 +106,7 @@ dashboard.use("*", async (c, next) => {
 });
 dashboard.get("/s/:name", (c) => sharedFile(c.req.param("name")) ?? c.notFound());
 // Forms post here; the Origin check stops another site from submitting them with the Access cookie.
-for (const path of ["/quick-add/*", "/cards", "/settings/*", "/wealth/*", "/cash/*", "/tax/*", "/push/*", "/ask", "/ai/*"]) dashboard.use(path, csrf());
+for (const path of ["/quick-add/*", "/cards", "/settings/*", "/wealth/*", "/cash/*", "/tax/*", "/ask", "/ai/*"]) dashboard.use(path, csrf());
 
 /** At most this many rows of one month are read: the totals are summed in the database, whatever their number. */
 const MONTH_TXNS = 500;
@@ -108,6 +116,9 @@ const HISTORY_MAX_POINTS = 3660;
 /** Dues on Coming up: the next 12 months (overdue ones too). */
 const DUES_HORIZON_DAYS = 366;
 const MAX_CATEGORY_LENGTH = 60;
+const MAX_NAME_LENGTH = 60;
+/** Payees are listed over this many days. */
+const PAYEE_DAYS = 365;
 /** Points in a holding's small line, and in its own price line over the same year. */
 const SPARK_POINTS = 27;
 const PRICE_POINTS = 105;
@@ -153,6 +164,12 @@ function classReturnText(r: ReturnRow | undefined, asOf: string): string | undef
 
 // ── Home ────────────────────────────────────────────────────────
 
+/** The fund asked for in `vs`, else the Nifty 50. */
+const fundAsked = (c: Ctx) => {
+  const vs = c.req.query("vs");
+  return vs !== undefined && Object.hasOwn(INDEX_FUNDS, vs) ? vs : MAIN_INDEX;
+};
+
 dashboard.get("/", async (c) => {
   const { db, today, asOf, people, personId, name, day } = await start(c);
   const range = parseRange(c.req.query("range"));
@@ -169,8 +186,11 @@ dashboard.get("/", async (c) => {
       markets={range === "1y" ? (table.find((t) => t.scopeKey === scope && t.period === "1y")?.result.gainPaise ?? null) : null}
     />
   );
-  // A range tapped on the chart: only the chart comes back.
+  // A range tapped on the chart, or another fund to hold the investments against: only that part comes back.
   if (c.req.query("part") === "worth") return c.html(await worth(await periodTable(db)));
+  const vs = fundAsked(c);
+  const sinceStart = (table: Awaited<ReturnType<typeof periodTable>>) => table.find((t) => t.scopeKey === scope && t.period === "all")?.result;
+  if (c.req.query("part") === "same") return c.html(<SameMoney result={sinceStart(await periodTable(db))} chosen={vs} />);
 
   const [table, snapshot, claims, health, assets, flows, days, investments, accounts, adviceRows, holdings, changes, lookBacks, classReturns, reads] = await Promise.all([
     periodTable(db),
@@ -179,8 +199,8 @@ dashboard.get("/", async (c) => {
     dataHealth(db, asOf),
     assetsView(db),
     // This month, and the full months before it for the usual month.
-    flowsByMonth(db, today, SPEND_MONTHS + 1, personId ?? undefined),
-    spentByDay(db, today, SPEND_MONTHS + 1, personId ?? undefined),
+    flowsByMonth(db, today, USUAL_MONTHS + 1, personId ?? undefined),
+    spentByDay(db, today, USUAL_MONTHS + 1, personId ?? undefined),
     asOf ? investmentKeys(db, asOf) : { classes: [], platforms: [] },
     accountsWithBalances(db, asOf),
     asOf ? readAdvice(db, today, asOf, personId) : null,
@@ -198,16 +218,15 @@ dashboard.get("/", async (c) => {
       <div class="page">
         <Section title="No figures yet">
           <p class="empty">
-            They arrive with the first nightly run (8 am). Connect INDmoney under <a href="/settings#connections">Settings</a>, import a statement or add what you hold by hand first.
+            They arrive with the first nightly run (8 am). First <a href="/settings/connect">add your money</a>: a statement, a broker or what you hold by hand.
           </p>
         </Section>
       </div>,
     );
   }
   const { limits, off } = reads.prefs;
-  const spend = flows.filter((f) => f.flow === "spent");
-  const advice = buildAdvice(adviceRows, { today, asOf, personId, people, accounts, assets, snapshot, spend, keepMonths: limits.idle, maxShare: limits.share / 100 });
-  const money = moneyView(flows, today, SPEND_MONTHS);
+  const advice = buildAdvice(adviceRows, { today, asOf, personId, people, accounts, assets, snapshot, flows, keepMonths: limits.idle, maxShare: limits.share / 100 });
+  const money = moneyView(flows, today, USUAL_MONTHS);
   const needs = buildNeeds(reads, { today, personId, nameOf: name, advice, money, assets, health, tax: adviceRows.tax, lookBacks });
   const open = needs.items.filter((n) => !advice.hidden.has(n.key));
   const act = open.filter((n) => n.act).length;
@@ -227,10 +246,11 @@ dashboard.get("/", async (c) => {
     <HomePage
       worth={await worth(table)}
       money={money}
-      pace={paceOf(days, today.slice(0, 7), today, SPEND_MONTHS)}
+      pace={paceOf(days, today.slice(0, 7), today, fullMonths(flows, today.slice(0, 7), USUAL_MONTHS))}
       today={today}
       needs={<NeedsBoard open={open} aside={needs.items.filter((n) => advice.hidden.has(n.key))} fine={needs.fine} said={c.req.query("card")} saidId={c.req.query("id")} />}
-      versus={table.find((t) => t.scopeKey === scope && t.period === "all")?.result}
+      versus={sinceStart(table)}
+      vs={vs}
       holdings={off.includes("strong") ? null : needs.holdings}
       checks={checkup(advice.facts)}
       changed={(night.change ?? week.change) !== null ? <ChangedSection night={night} week={week} changes={changed} notes={weekNotes(advice.facts, advice.week)} /> : null}
@@ -295,22 +315,26 @@ dashboard.get("/wealth", async (c) => {
   // What was typed in is saved from other tabs now; an old link with a word on it still lands where it belongs.
   if (c.req.query("added") ?? c.req.query("error")) return c.redirect(`/wealth/assets${new URL(c.req.url).search}#saved`);
   if (!asOf) return show(c, "/wealth", <div class="page"><Section title="No holdings yet"><p class="empty">They arrive with the first nightly run (8 am).</p></Section></div>);
+  const vs = fundAsked(c);
+  if (c.req.query("part") === "same") return c.html(<SamePicture result={(await periodTable(db)).find((t) => t.scopeKey === (personId ?? FAMILY) && t.period === "all")?.result} chosen={vs} />);
   const askedClass = c.req.query("class");
   const assetClass = askedClass && askedClass in ASSET_CLASS_LABELS ? askedClass : undefined;
   const askedPlatform = c.req.query("platform")?.trim();
   // One filter at a time: each has its returns worked out in advance (class wins if both are given).
   const platform = !assetClass && askedPlatform && askedPlatform.length <= MAX_CATEGORY_LENGTH ? askedPlatform : undefined;
   const filtered = Boolean(assetClass || platform);
-  const [everything, returns, cards, reads, table, read, overlapInputs, snapshot] = await Promise.all([
+  const [everything, returns, cards, reads, table, read, family, target, snapshot] = await Promise.all([
     // Every holding: one's share is of all investments, also when a class or platform is shown.
     holdingsOn(db, asOf, { personId: personId ?? undefined }),
     returnsOn(db, asOf, undefined, "names"),
     fundScorecard(db),
     readNeeds(db, today, personId),
     periodTable(db),
-    // Counterfoil's read and the overlap are of the whole family's holdings, so they show only on that view.
+    // Counterfoil's read is of the whole family's holdings, so it shows only on that view.
     filtered || personId ? null : latestNote(db, "portfolio"),
-    filtered || personId ? null : overlapData(db),
+    // The target mix is the family's, whoever is in view.
+    filtered || !personId ? null : holdingsOn(db, asOf),
+    filtered ? null : targetMix(db),
     assetClass ? netWorthSnapshot(db, asOf, "names", personId ?? undefined) : null,
   ]);
   const holdings = filtered ? everything.filter((h) => (assetClass ? h.assetClass === assetClass : h.platform === platform)) : everything;
@@ -326,26 +350,23 @@ dashboard.get("/wealth", async (c) => {
         return label.basis === "xirr" ? [[Number(r.key.slice(prefix.length)), { text: label.text, cls: label.cls }] as const] : [];
       }),
   );
-  const heldIds = new Set(list.map((p) => p.instrumentId));
-  const reading = filtered ? null : (
-    <>
-      <AiRead note={read} />
-      <PortfolioSummary holdings={[...reads.signals].filter(([id]) => heldIds.has(id)).map(([, row]) => row)} cards={cards.filter((f) => heldIds.has(f.instrumentId))} overlap={overlapInputs ? fundOverlap(overlapInputs, holdings) : null} />
-    </>
-  );
+  const checked = checkAll(everything, cards, reads, today);
+  const together = holdingFacts(family ?? everything, []);
   return show(
     c,
     "/wealth",
     <InvestmentsPage
+      vs={vs}
       positions={list}
-      checked={checkAll(everything, cards, reads, today)}
+      checked={checked}
       year={new Map(list.map((p) => [p.instrumentId, (closes.get(seriesKey.instrument(p.instrumentId)) ?? []).map((x) => x.value)] as const))}
       returns={yearly}
       asOf={asOf}
       total={everything.reduce((s, h) => s + Math.max(0, h.valueInrPaise), 0)}
       table={table}
       scope={personId ?? FAMILY}
-      read={reading}
+      decisions={{ questions: questions({ held: [...checked.values()], family: together, target, limitPercent: reads.prefs.limits.share, name: (h) => plainName(h.name), day: dayMonth }), mix: currentMix(together).mix, target }}
+      read={read ? <AiRead note={read} /> : null}
       part={filtered ? { label: assetClass ? (ASSET_CLASS_LABELS[assetClass] as string) : (platform as string), ret: returns.find((r) => r.scope === scope && r.key === key), netWorth: snapshot ? (snapshot.byAssetClass.find((b) => b.key === assetClass)?.valueInrPaise ?? 0) : null } : null}
     />,
     { sub: "What you hold and how it's doing" },
@@ -395,13 +416,13 @@ dashboard.get("/wealth/assets", async (c) => {
 dashboard.get("/wealth/insurance", async (c) => {
   const { db, today, asOf, people, personId } = await start(c);
   // What a month costs the family, to hold a life cover against.
-  const [assets, spend] = await Promise.all([assetsView(db), flowsByMonth(db, today, SPEND_MONTHS + 1, undefined, ["spent"])]);
+  const [assets, flows] = await Promise.all([assetsView(db), flowsByMonth(db, today, USUAL_MONTHS + 1)]);
   return show(
     c,
     "/wealth",
     <InsurancePage
       said={saidOf(c)}
-      policies={<PoliciesSection people={people} assets={assets} personId={personId} monthlySpend={monthlyLiving(spend, today)} />}
+      policies={<PoliciesSection people={people} assets={assets} personId={personId} monthlySpend={monthlyLiving(flows, today)} />}
       add={
         <Section id="add" title="Add">
           <div class="panel">
@@ -574,13 +595,15 @@ dashboard.get("/wealth/:id{[0-9]+}", async (c) => {
     returnsOn(db, asOf, personId ? "person_instrument" : "instrument"),
     holdingSignal(db, instrumentId),
     analystView(db, instrumentId),
-    newsFor(db, `ins:${instrumentId}`, 8),
+    newsFor(db, `ins:${instrumentId}`, today),
     fundScorecard(db),
     latestNote(db, `holding:${instrumentId}`),
   ]);
-  if (!detail || !detail.held) return c.notFound();
+  if (!detail?.held) return c.notFound();
   const holdings = (await holdingsOn(db, asOf, { personId: personId ?? undefined })).filter((h) => h.instrumentId === instrumentId);
   const title = detail.instrument.name ?? detail.instrument.symbol;
+  const card = cards.find((f) => f.instrumentId === instrumentId) ?? null;
+  const views = threeViews({ record: card && fundRecord(card), analysts, signal, tone: newsTone(news, today), kind: detail.instrument.kind, hasNews: news.length > 0 });
   return show(
     c,
     "/wealth",
@@ -597,6 +620,9 @@ dashboard.get("/wealth/:id{[0-9]+}", async (c) => {
               <PriceLine look={look} />
               <HoldingFacts look={look} />
             </Section>
+            <Section id="views" title="Three views" meta="tap a line for its figures">
+              <Readings lines={views} />
+            </Section>
             <Section id="checks" title="Five checks">
               <CheckLines checked={look.checked} />
             </Section>
@@ -609,7 +635,7 @@ dashboard.get("/wealth/:id{[0-9]+}", async (c) => {
           </>
         }
       />
-      <HoldingResearch signal={signal} analysts={analysts} card={cards.find((f) => f.instrumentId === instrumentId) ?? null} news={news} today={today} />
+      <HoldingResearch signal={signal} analysts={analysts} card={card} news={news} today={today} />
     </>,
     { title, sub: asOfLine(asOf), back: { href: `/wealth#h-${instrumentId}`, label: "Holdings" }, questions: [caseAgainst(title), PRESETS.trailing.question] },
   );
@@ -628,13 +654,20 @@ dashboard.get("/cash", async (c) => {
   const raw = c.req.query("category")?.trim();
   const category = raw && raw.length <= MAX_CATEGORY_LENGTH ? raw : undefined;
   const month = monthOf(c, today);
+  // One day of it; a category asked for as well comes first, and a day the month hasn't had is no day.
+  const asked = c.req.query("day") ?? "";
+  const day = !category && /^\d{1,2}$/.test(asked) && isCalendarDate(`${month}-${asked.padStart(2, "0")}`) && `${month}-${asked.padStart(2, "0")}` <= today ? Number(asked) : undefined;
+  // The month shown and the ones its usual month is made of, however far back it is.
+  const ago = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - Number(month.slice(0, 4)) * 12 - Number(month.slice(5, 7));
+  const read = Math.max(FLOW_MONTHS, ago + 1) + USUAL_MONTHS;
   const [flows, days, rows] = await Promise.all([
-    flowsByMonth(db, today, FLOW_MONTHS, personId ?? undefined),
-    spentByDay(db, today, FLOW_MONTHS, personId ?? undefined),
+    flowsByMonth(db, today, read, personId ?? undefined),
+    spentByDay(db, today, read, personId ?? undefined),
     listTransactions(db, { flow: "spent", month, personId: personId ?? undefined, limit: MONTH_TXNS }),
   ]);
-  const months = [...new Set([today.slice(0, 7), ...flows.filter((f) => f.flow === "spent").map((f) => f.month)])].sort().reverse();
-  const props = { view: moneyView(flows, today, SPEND_MONTHS), pace: paceOf(days, month, today, SPEND_MONTHS), month, months, today, rows, category, all: c.req.query("show") === "more" };
+  const first = addMonths(`${today.slice(0, 7)}-01`, 1 - FLOW_MONTHS).slice(0, 7);
+  const months = [...new Set([today.slice(0, 7), month, ...flows.filter((f) => f.flow === "spent" && f.month >= first).map((f) => f.month)])].sort().reverse();
+  const props = { view: moneyView(flows, today, USUAL_MONTHS, month), flow: moneyFlow(flows, month), pace: paceOf(days, month, today, fullMonths(flows, month, USUAL_MONTHS)), month, months, today, rows, category, day, all: c.req.query("show") === "all" };
   if (c.req.query("part") === "spending") return c.html(<SpendingBody {...props} />);
   return show(c, "/cash", <SpendingPage {...props} />, { sub: rows[0] ? `Latest payment ${dayMonth(rows[0].txnDate)}` : null, tags: <TagData /> });
 });
@@ -642,19 +675,19 @@ dashboard.get("/cash", async (c) => {
 dashboard.get("/cash/months", async (c) => {
   const { db, today, personId } = await start(c);
   const flows = await flowsByMonth(db, today, FLOW_MONTHS, personId ?? undefined);
-  return under(c, CASH_BACK, "Month by month", <MonthsPage view={moneyView(flows, today, SPEND_MONTHS)} flows={flows} today={today} />);
+  return under(c, CASH_BACK, "Month by month", <MonthsPage view={moneyView(flows, today, USUAL_MONTHS)} flows={flows} today={today} />);
 });
 
 dashboard.get("/cash/bank", async (c) => {
   const { db, today, asOf, personId, name, day } = await start(c);
-  const [spend, assets, accounts, fx, prefs] = await Promise.all([
-    flowsByMonth(db, today, SPEND_MONTHS + 1, personId ?? undefined, ["spent"]),
+  const [flows, assets, accounts, fx, prefs] = await Promise.all([
+    flowsByMonth(db, today, USUAL_MONTHS + 1, personId ?? undefined),
     assetsView(db),
     accountsWithBalances(db, asOf),
     fxStatement(db).all<{ base: string; rate: number }>(),
     readPrefs(db),
   ]);
-  const cash = { ...cashPosition({ today, personId, accounts, assets, spend }, fx.results), keepMonths: prefs.limits.idle };
+  const cash = { ...cashPosition({ today, personId, accounts, assets, flows }, fx.results), keepMonths: prefs.limits.idle };
   return under(
     c,
     CASH_BACK,
@@ -685,20 +718,64 @@ for (const kind of ["spending", "income"] as const) {
     // One category's payments are on Spending itself now.
     if (kind === "spending" && c.req.query("category")) return c.redirect(`/cash${new URL(c.req.url).search}#payments`);
     const month = monthOf(c, today);
-    const [flows, rows, invoices] = await Promise.all([
+    const [flows, rows] = await Promise.all([
       flowsByMonth(db, today, FLOW_MONTHS, personId ?? undefined),
       listTransactions(db, { flow: kind === "spending" ? "spent" : "earned", month, personId: personId ?? undefined, limit: MONTH_TXNS }),
-      kind === "income" ? listInvoices(db) : undefined,
     ]);
     return under(
       c,
       CASH_BACK,
       kind === "spending" ? "Who it went to" : "Money in",
-      <FlowsPage kind={kind} flows={flows} rows={rows} month={month} invoices={invoices} today={today} people={people} personId={personId} />,
+      <FlowsPage kind={kind} flows={flows} rows={rows} month={month} today={today} people={people} personId={personId} />,
       { sub: rows[0] ? `Latest ${dayMonth(rows[0].txnDate)}` : null, tags: <TagData /> },
     );
   });
 }
+
+/** Everyone money went to or came from, most paid first; a name typed there is posted here, so it is never in an address. */
+const payeesPage = async (c: Ctx, asked?: string, all = false, listOnly = false) => {
+  const { db, today, personId } = await start(c);
+  const payees = byPayee(await payeeParts(db, { since: addDays(today, -PAYEE_DAYS), personId }), payee);
+  const props = { payees, today, asked, all };
+  return listOnly ? c.html(<PayeesList {...props} />) : under(c, CASH_BACK, "Payees", <PayeesPage {...props} family={!personId} />);
+};
+dashboard.get("/cash/payees", (c) => payeesPage(c, undefined, c.req.query("show") === "all", c.req.query("part") === "payees"));
+dashboard.post("/cash/payees", async (c) => {
+  const { q } = await c.req.parseBody();
+  return payeesPage(c, typeof q === "string" ? q.trim().slice(0, MAX_NAME_LENGTH) : undefined, false, c.req.header("x-part") === "list");
+});
+
+/** Every payment with the payee of one payment: asked for by its number, so no name is in the address. */
+dashboard.get("/cash/payee/:id{[0-9]+}", async (c) => {
+  const [{ db, today, people, personId }, row] = await Promise.all([
+    start(c),
+    c.env.DB.prepare("SELECT merchant, narration FROM bank_txns WHERE id = ?").bind(Number(c.req.param("id"))).first<{ merchant: string | null; narration: string | null }>(),
+  ]);
+  if (!row) return c.notFound();
+  const name = payee(row);
+  const [found, loans] = await Promise.all([
+    listTransactions(db, { payee: { name, byKind: isKind(name) }, personId: personId ?? undefined }),
+    payeeParts(db, { since: null, personId, loans: true }),
+  ]);
+  return show(
+    c,
+    "/cash",
+    <PayeePage
+      id={Number(c.req.param("id"))}
+      rows={found.filter((t) => payee(t) === name)}
+      loans={loansByPerson(loans, payee).find((l) => l.name === name) ?? null}
+      today={today}
+      whom={personId ? `${whose(people.find((p) => p.id === personId)?.displayName ?? personId)} accounts` : "any account"}
+      all={c.req.query("show") === "all"}
+    />,
+    { title: name, back: { href: "/cash/payees", label: "Payees" }, tags: <TagData /> },
+  );
+});
+
+dashboard.get("/cash/people", async (c) => {
+  const { db, today, personId } = await start(c);
+  return under(c, CASH_BACK, "People", <PeoplePage loans={loansByPerson(await payeeParts(db, { since: null, personId, loans: true }), payee)} today={today} />);
+});
 
 /** This tax year's bank rows as a file (?year=2025 for the one that began in April 2025). */
 dashboard.get("/cash/payments.csv", async (c) => {
@@ -772,19 +849,32 @@ dashboard.get("/accounts/:id{[a-z0-9-]{1,64}}", async (c) => {
 
 /** Headlines read on holdings before they are sorted. */
 const HELD_NEWS = 60;
-/** Headlines on what the person in view holds. */
+/** Headlines on what the person in view, or the family, holds now: a share that was sold is left out. */
 async function newsHeld(db: D1Database, asOf: string | null, personId: string | null) {
-  const [news, holdings] = await Promise.all([holdingsNews(db, HELD_NEWS), personId && asOf ? holdingsOn(db, asOf, { personId }) : null]);
+  const [news, holdings] = await Promise.all([holdingsNews(db, HELD_NEWS), asOf ? holdingsOn(db, asOf, personId ? { personId } : {}) : null]);
   const held = holdings && new Set(holdings.map((h) => `ins:${h.instrumentId}`));
   return held ? news.filter((n) => held.has(n.subject)) : news;
 }
 
 dashboard.get("/markets", async (c) => {
   const { db, today, asOf, personId } = await start(c);
-  const [overview, read, news] = await Promise.all([marketOverview(db, today), latestNote(db, "market"), newsHeld(db, asOf, personId)]);
-  const series = overview.indices.map((s) => s.series);
-  const year = closesOf(series.length > 0 ? (await closesStatement(db, series, addMonths(today, -12), today, SPARK_POINTS).all()).results : []);
-  return show(c, "/markets", <MarketsPage overview={overview} today={overview.indices[0]?.asOf ?? today} year={year} news={news} read={<AiRead note={read} />} />, { sub: "The background, in plain words" });
+  const [overview, read, headlines, holdings, everyone, target] = await Promise.all([
+    marketOverview(db, today),
+    latestNote(db, "market"),
+    holdingsNews(db, HELD_NEWS),
+    asOf ? holdingsOn(db, asOf, { personId: personId ?? undefined }) : [],
+    // The target mix is the family's, whoever is in view.
+    asOf && personId ? holdingsOn(db, asOf) : null,
+    targetMix(db),
+  ]);
+  const gold = seriesKey.mfapi(INDEX_FUNDS.Gold as string);
+  const year = closesOf((await closesStatement(db, [...overview.indices.map((s) => s.series), gold], addMonths(today, -12), today, SPARK_POINTS).all()).results);
+  const held = new Set(holdings.map((h) => `ins:${h.instrumentId}`));
+  const news = asOf ? headlines.filter((n) => held.has(n.subject)) : headlines;
+  const goldLine = year.get(gold) ?? [];
+  const goldYear = goldLine.length > 1 ? goldLine.at(-1)!.value / goldLine[0]!.value - 1 : null;
+  const rows = meanings({ overview, goldYear, held: holdingFacts(holdings, []), family: holdingFacts(everyone ?? holdings, []), target, news });
+  return show(c, "/markets", <MarketsPage overview={overview} today={overview.indices[0]?.asOf ?? today} year={year} news={news} means={{ rows, target: target !== null }} read={<AiRead note={read} />} />, { sub: "The background, in plain words" });
 });
 
 const marketPage = (path: string, title: string, body: (o: MarketOverview, c: Ctx, today: string) => Child | Promise<Child>) =>
@@ -792,7 +882,14 @@ const marketPage = (path: string, title: string, body: (o: MarketOverview, c: Ct
     const today = istDate(new Date());
     return under(c, MARKETS_BACK, title, await body(await marketOverview(c.env.DB, today), c, today));
   });
-marketPage("/markets/mood", "Mood", (o) => <MoodPage overview={o} />);
+marketPage("/markets/mood", "Mood", async (o, c, today) => {
+  const db = c.env.DB;
+  const { asOf, people } = await front(c);
+  const personId = personChoice(c, people);
+  const [history, tones, holdings] = await Promise.all([moodHistory(db, today), weekTones(db, today), asOf ? holdingsOn(db, asOf, personId ? { personId } : {}) : []]);
+  const held = new Set(holdings.map((h) => h.instrumentId));
+  return <MoodPage overview={o} history={history} tones={tones.filter((t) => held.has(t.instrumentId))} />;
+});
 marketPage("/markets/value", "Is the market dear?", (o) => <ValuePage overview={o} />);
 marketPage("/markets/signals", "Signals", (o) => <SignalsPage events={o.events} />);
 marketPage("/markets/direction", "Direction", (o) => <DirectionPage overview={o} />);
@@ -851,7 +948,7 @@ dashboard.get("/tax/typed", async (c) => {
 
 dashboard.get("/tax/rules", (c) => under(c, TAX_BACK, "How it's worked out", <RulesPage />));
 
-/** Which payers are pay for work: nothing else tagged Earnings counts as income. */
+/** Which payers are pay for work: nothing else tagged Earnings or Salary counts as income. */
 dashboard.post("/tax/payers", async (c) => {
   const form = await c.req.parseBody({ all: true });
   const list = (v: unknown) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
@@ -870,18 +967,18 @@ dashboard.post("/tax/entries/remove", async (c) => {
   return c.redirect("/tax/typed?added=removed#entries", 303);
 });
 
-// ── Settings: look, connections, data and alerts ────────────────
+// ── Settings: look, connections, data and what Home tells ────────────
 
 dashboard.get("/settings", async (c) => {
   const { db, today, asOf } = await start(c);
-  const [view, health, prefs, devices, ai] = await Promise.all([connectionsView(db), dataHealth(db, asOf), readPrefs(db), activeDevices(db), aiSummary(db)]);
+  const [view, health, prefs, ai] = await Promise.all([connectionsView(db), dataHealth(db, asOf), readPrefs(db), aiSummary(db)]);
   const saved = { look: "Saved.", kinds: "Saved.", limits: "Limits saved. Home uses them from now on." }[c.req.query("saved") ?? ""];
   const said = saved ? { ok: true, text: saved } : connectFlash(c.req.query("connected"), c.req.query("error"));
   return show(
     c,
     "/settings",
-    <SettingsPage look={lookOf(c)} family={opensOnFamily(c)} view={view} health={health} prefs={prefs} pushKey={pushPublicKey(c.env)} devices={devices} compare={ai.open} today={today} environment={c.env.ENVIRONMENT} said={said} />,
-    { title: "Settings", sub: "Look, connections, alerts and data" },
+    <SettingsPage look={lookOf(c)} family={opensOnFamily(c)} view={view} health={health} prefs={prefs} compare={ai.open} today={today} environment={c.env.ENVIRONMENT} said={said} />,
+    { title: "Settings", sub: "Look, connections, what Home tells you and data" },
   );
 });
 
@@ -906,6 +1003,87 @@ dashboard.post("/settings/limits", async (c) => {
   return c.redirect(saved ? "/settings?saved=limits#limits" : `/settings?error=${encodeURIComponent("One of those limits is out of its range. Nothing was changed.")}#limits`, 303);
 });
 
+// ── Everything a family has, brought in ──────────────────────────
+
+const CONNECT = "/settings/connect";
+const LAST_ADDED = "file_said";
+/** A statement of a few years is well under this. */
+const MOST_UPLOAD_BYTES = 5_000_000;
+
+dashboard.get(CONNECT, async (c) => {
+  const { db, people, personId } = await start(c);
+  const [view, waiting, check, said] = await Promise.all([
+    connectionsView(db),
+    waitingFiles(db),
+    forwardingCheck(db),
+    c.req.query("added") ? db.prepare("SELECT value FROM settings WHERE key = ?").bind(LAST_ADDED).first<string>("value") : null,
+  ]);
+  const from = waiting.find((f) => f.id === Number(c.req.query("file"))) ?? null;
+  const flash = c.req.query("started") ? { ok: true, text: "Working them out now. It takes a few minutes; Home shows them when it is done." } : connectFlash(c.req.query("connected"), c.req.query("error"));
+  return under(c, SETTINGS_BACK, "Add your money", <ConnectPage people={people} personId={personId} view={view} waiting={waiting} from={from} check={check} said={said ? (JSON.parse(said) as string[]) : null} flash={flash} />, { sub: "Banks, brokers and funds, all in one place" });
+});
+
+const connectError = (c: Ctx, error: unknown) => {
+  // Only messages written for this page; anything else could name what is in the file.
+  if (!(error instanceof FileError || error instanceof FormError)) console.error("file not added", safeErrorText(error));
+  const text = error instanceof FileError || error instanceof FormError ? error.message : "That file couldn't be added. Nothing was changed.";
+  return c.redirect(`${CONNECT}?error=${encodeURIComponent(text)}`, 303);
+};
+
+dashboard.post("/settings/connect/file", async (c) => {
+  if (Number(c.req.header("content-length") ?? 0) > MOST_UPLOAD_BYTES) return connectError(c, new FileError("That file is too large. Add a shorter period at a time."));
+  const db = c.env.DB;
+  const form = await c.req.parseBody();
+  const text = (name: string) => (typeof form[name] === "string" ? form[name].trim() : "");
+  try {
+    const inboxId = Number(text("inboxId")) || null;
+    const stored = inboxId && text("pdf") === "" ? await inboxFile(db, inboxId) : null;
+    if (inboxId && text("pdf") === "" && !stored) throw new FileError("That file was already added or dropped.");
+    const bytes = stored?.content ?? (form.file instanceof File ? new Uint8Array(await form.file.arrayBuffer()) : null);
+    if (text("pdf") === "" && !bytes?.length) throw new FileError("Choose a file first.");
+    if (bytes && new TextDecoder().decode(bytes.subarray(0, 5)) === "%PDF-") throw new FileError("PDFs are opened in the browser, which needs JavaScript turned on for this page.");
+    const pdf = text("pdf") === "" ? null : parsePdfRead(text("pdf"));
+    const newPerson = text("newPerson").slice(0, 40);
+    const done = await addFile(db, {
+      file: pdf ? { pdf } : { content: bytes as Uint8Array },
+      sha256: await sha256(pdf ? new TextEncoder().encode(text("pdf")) : (bytes as Uint8Array)),
+      personId: text("personId"),
+      newPerson,
+      platform: text("platform").slice(0, 60),
+      currency: text("currency") === "USD" ? "USD" : "INR",
+    });
+    if (inboxId) await settleFile(db, inboxId, "added");
+    await db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(LAST_ADDED, JSON.stringify(done.said), nowIso()).run();
+  } catch (error) {
+    return connectError(c, error);
+  }
+  return c.redirect(`${CONNECT}?added=1`, 303);
+});
+
+/** A waiting file for the page's own PDF reader, never shown as a page: it came from outside. */
+dashboard.get("/settings/connect/inbox/:id{[0-9]+}", async (c) => {
+  const file = await inboxFile(c.env.DB, Number(c.req.param("id")));
+  if (!file) return c.notFound();
+  return c.body(file.content, 200, { "content-type": "application/octet-stream", "content-disposition": "attachment", "x-content-type-options": "nosniff", "cache-control": "no-store" });
+});
+
+dashboard.post("/settings/connect/drop", async (c) => {
+  await settleFile(c.env.DB, Number((await c.req.parseBody()).id), "dropped");
+  return c.redirect(CONNECT, 303);
+});
+
+/** The nightly run, now. One in ten minutes: the id is the same until then, and a second is refused. */
+const RUN_AGAIN_MS = 600_000;
+dashboard.post("/settings/connect/run", async (c) => {
+  const asOf = istDate(new Date());
+  try {
+    await c.env.COLLECTOR.create({ id: `now-${asOf}-${Math.floor(Date.now() / RUN_AGAIN_MS)}`, params: { asOf } });
+  } catch (error) {
+    if (!/already exists/i.test(safeErrorText(error))) return connectError(c, new FormError("The run couldn't be started. The figures follow in tonight's run (8 am)."));
+  }
+  return c.redirect(`${CONNECT}?started=1`, 303);
+});
+
 /** How fresh each source is, and what needs a hand. */
 dashboard.get("/settings/data", async (c) => {
   const { db, today, asOf } = await start(c);
@@ -917,7 +1095,7 @@ dashboard.get("/settings/data/compare", async (c) =>
   under(c, { href: "/settings/data", label: "Data" }, "Compare AI answers", <ComparePage view={await compareView(c.env.DB)} saved={c.req.query("saved")} />),
 );
 
-// A short address for connections, sources and phone notifications, which live in Settings.
+// Where connections and sources used to live. A source's sign-in may still return here.
 dashboard.get("/data", (c) => c.redirect(`/settings${new URL(c.req.url).search}`));
 dashboard.get("/data/compare", (c) => c.redirect("/settings/data/compare"));
 
@@ -929,8 +1107,9 @@ dashboard.post("/ai/vote", async (c) => {
 
 /** The family's target mix. All zero clears it. */
 dashboard.post("/settings/target-mix", async (c) => {
-  const saved = await saveTargetMix(c.env.DB, await c.req.parseBody());
-  return c.redirect(saved ? "/wealth/mix?added=mix" : `/wealth/mix?error=${encodeURIComponent("The four parts must add up to 100%")}`, 303);
+  const form = await c.req.parseBody();
+  const saved = await saveTargetMix(c.env.DB, form);
+  return c.redirect(saved ? (form.back === "wealth" ? "/wealth#decide" : "/wealth/mix?added=mix") : `/wealth/mix?error=${encodeURIComponent("The four parts must add up to 100%")}`, 303);
 });
 
 // ── Ask Counterfoil: answered from the stored figures and headlines ───
@@ -963,27 +1142,7 @@ dashboard.get("/ask/:id{[0-9]+}", async (c) => {
   return show(c, "/ask", <AskPage note={note} recent={recent} />, { title: "Ask Counterfoil", questions: null });
 });
 
-// ── Phone notifications and the forms ───────────────────────────
-
-// Phone notifications: the Settings page's script posts the browser's subscription as JSON.
-dashboard.post("/push/subscribe", async (c) => {
-  const parsed = subscriptionInput.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.body(null, 400);
-  await savePushSubscription(c.env.DB, parsed.data);
-  return c.body(null, 204);
-});
-
-dashboard.post("/push/unsubscribe", async (c) => {
-  const endpoint = ((await c.req.json().catch(() => null)) as { endpoint?: unknown } | null)?.endpoint;
-  if (typeof endpoint !== "string") return c.body(null, 400);
-  await turnOffPush(c.env.DB, endpoint);
-  return c.body(null, 204);
-});
-
-dashboard.post("/push/test", async (c) => {
-  if (pushPublicKey(c.env) === null) return c.json({ sent: 0, failed: 0, error: "phone notifications not set up" });
-  return c.json(await sendTestPush(c.env.DB, c.env, (input, init) => fetch(input, init)));
-});
+// ── The forms ───────────────────────────────────────────────────
 
 // Quick-add: form fields arrive as strings; blanks become undefined, numeric fields become numbers.
 const NUMERIC_FIELDS = new Set(["paidBack", "birthYear", "birthMonth", "digitalShare", "amount", "weightG", "purity", "goldValue", "making", "gst", "principal", "monthlyInstallment", "ratePct", "expectedAmount", "cover", "premium", "balance", "monthly", "units", "price", "fees"]);

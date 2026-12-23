@@ -1,9 +1,10 @@
-import { MATTERS_FROM } from "../analysis/news";
+import { NEWS_DAYS } from "../analysis/checks";
+import { MATTERS_FROM, toneWord } from "../analysis/news";
 import { Ico } from "./charts";
 import type { Child, FC } from "hono/jsx";
 import { overlapWord } from "../analysis/overlap";
 import { isIndexFund, trackingAllowance } from "../analysis/advice";
-import { fundVerdict, portfolioReading, technicalView, type ReadingLine, type TechCheck } from "../analysis/reading";
+import { fundVerdict, technicalView, type ReadingLine, type TechCheck } from "../analysis/reading";
 import type { AnalystView, FundCard, FundOverlap, NewsItem, SignalRow } from "../db/markets";
 import { compactInr, dayMonth, longDate, MINUS, pct, shortMonthYear } from "./format";
 import { Term, type TermKey } from "./glossary";
@@ -35,6 +36,7 @@ const Mark: FC<{ ok: boolean | null }> = ({ ok }) =>
   ok === null ? (
     <span class="muted">–</span>
   ) : (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: a fix changes what a screen reader says.
     <span class={ok ? "gain" : "warn"} aria-label={ok ? "meets aim" : "misses aim"}>
       {ok ? "✓" : "⚠"}
     </span>
@@ -97,34 +99,33 @@ export const Readings: FC<{ lines: ReadingLine[] }> = ({ lines }) => (
   </div>
 );
 
-/** Wealth's summary: your holdings' directions, funds against their index, spread. */
-export const PortfolioSummary: FC<{ holdings: SignalRow[]; cards: FundCard[]; overlap: FundOverlap | null }> = ({ holdings, cards, overlap }) => {
-  const lines = portfolioReading(holdings, cards, overlap, FUND_TARGETS.beatShare);
-  return lines.length > 0 ? (
-    <Section title="Summary" meta="tap a line for its figures">
-      <Readings lines={lines} />
-    </Section>
-  ) : null;
-};
+const Folded: FC<{ says: string; items: (NewsItem & { label?: string })[]; today: string }> = ({ says, items, today }) => (
+  <details class="tview">
+    <summary>
+      <Ico name="down" cls="sm" />
+      {says}
+    </summary>
+    <NewsRows items={items} empty="" today={today} />
+  </details>
+);
 
-/** Headlines that say something happened, then the price moves and opinions folded away under them. */
-export const SortedNews: FC<{ items: (NewsItem & { label?: string })[]; empty: string; today: string }> = ({ items, empty, today }) => {
+/** Headlines that say something happened (`first` of them, older ones folded), then the price moves and opinions folded away. */
+export const SortedNews: FC<{ items: (NewsItem & { label?: string })[]; empty: string; today: string; first?: number }> = ({ items, empty, today, first = Infinity }) => {
   const matters = items.filter((n) => n.matters >= MATTERS_FROM);
   const rest = items.filter((n) => n.matters < MATTERS_FROM);
   return (
     <>
-      <NewsRows items={matters} empty={rest.length > 0 ? "Nothing that changes the business: only price moves and opinions." : empty} today={today} />
-      {rest.length > 0 ? (
-        <details class="tview">
-          <summary>
-            <Ico name="down" cls="sm" />
-            {`${rest.length} more: price moves and opinions`}
-          </summary>
-          <NewsRows items={rest} empty="" today={today} />
-        </details>
-      ) : null}
+      <NewsRows items={matters.slice(0, first)} empty={rest.length > 0 ? "Nothing that changes the business: only price moves and opinions." : empty} today={today} />
+      {matters.length > first ? <Folded says={`${matters.length - first} earlier`} items={matters.slice(first)} today={today} /> : null}
+      {rest.length > 0 ? <Folded says={`${rest.length} more: price moves and opinions`} items={rest} today={today} /> : null}
     </>
   );
+};
+
+/** Good or Bad, where the model read the headline so. */
+export const Said: FC<{ tone: number | null }> = ({ tone }) => {
+  const word = toneWord(tone);
+  return word ? <b class={word === "good" ? "said gain" : "said loss"}>{word === "good" ? "Good" : "Bad"}</b> : null;
 };
 
 const NewsRows: FC<{ items: (NewsItem & { label?: string })[]; empty: string; today: string }> = ({ items, empty, today }) => (
@@ -139,6 +140,7 @@ const NewsRows: FC<{ items: (NewsItem & { label?: string })[]; empty: string; to
               <span style="min-width:0">
                 <span class="t wrap">{n.title}</span>
                 <span class="s">
+                  {n.matters >= MATTERS_FROM ? <Said tone={n.tone} /> : null}
                   {n.topic ? <b class="topic">{n.topic}</b> : null}
                   {[n.label, n.kind === "filing" ? "NSE filing" : n.publisher, dayOrToday(n.publishedAt, today), n.more > 0 ? `+${n.more} more` : null].filter(Boolean).join(" · ")}
                 </span>
@@ -301,6 +303,9 @@ function indexVerdict(f: FundCard): ReadingLine | null {
   return { topic: "Index fund", dir: ok ? "up" : "down", text: ok ? `tracks its index: ${pct(g, true)} over a year` : `trails its index by ${pct(-g)} over a year, more than its fee explains` };
 }
 
+/** An index fund is judged on how closely it follows its index, any other on beating it. */
+export const fundRecord = (f: FundCard) => (isIndexFund("", f.name, f.category) ? indexVerdict(f) : fundVerdict(f, FUND_TARGETS.beatShare, FUND_TARGETS.downCapture));
+
 const Verdict: FC<{ line: ReadingLine | null }> = ({ line }) =>
   line ? (
     <p class="verdict">
@@ -351,7 +356,7 @@ export const FundScorecard: FC<{ f: FundCard }> = ({ f }) => {
   return (
     <>
         <Section id="scorecard" title="Scorecard" meta={scored.length > 0 ? `${scored.filter((c) => c.ok).length}/${scored.length} ✓ · 3 years` : "3 years"}>
-          <Verdict line={isIndexFund("", f.name, f.category) ? indexVerdict(f) : fundVerdict(f, FUND_TARGETS.beatShare, FUND_TARGETS.downCapture)} />
+          <Verdict line={fundRecord(f)} />
           <div class="panel">
             <table class="data score">
               <thead>
@@ -422,18 +427,21 @@ export const FundScorecard: FC<{ f: FundCard }> = ({ f }) => {
 const consensusWord = (text: string | null) => (text ? text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() : null);
 
 /** Under a holding's own page: its trend, analysts' view (stocks), and its headlines and filings. */
+/** Stories on a holding's page before the older ones fold. */
+const STORIES_SHOWN = 8;
+
 export const HoldingResearch: FC<{ signal: SignalRow | null; analysts: AnalystView | null; card: FundCard | null; news: NewsItem[]; today: string }> = ({ signal, analysts, card, news, today }) =>
   signal || analysts || card || news.length > 0 ? (
     <div class="page">
       {signal ? (
-        <Section title="Direction" meta={<Term k="direction" label={dayMonth(signal.asOf)} />}>
+        <Section id="direction" title="Direction" meta={<Term k="direction" label={dayMonth(signal.asOf)} />}>
           {/* The checks read the price history's daily close, which can differ a little from the price the value above uses. */}
           <DirectionList rows={[{ ...signal, label: "Daily close" }]} empty="" open />
         </Section>
       ) : null}
       {card ? <FundScorecard f={card} /> : null}
       {analysts ? (
-        <Section title="Analysts" meta={`${analysts.analysts} · INDmoney · ${dayMonth(analysts.asOf)}`}>
+        <Section id="analysts" title="Analysts" meta={`${analysts.analysts} · INDmoney · ${dayMonth(analysts.asOf)}`}>
           <ol class="meters">
             {analysts.buyShare !== null ? (
               <Gauge
@@ -447,8 +455,8 @@ export const HoldingResearch: FC<{ signal: SignalRow | null; analysts: AnalystVi
           </ol>
         </Section>
       ) : null}
-      <Section id="news" title="News" meta="14 days">
-        <SortedNews items={news} empty="No headlines." today={today} />
+      <Section id="news" title="News" meta={`${NEWS_DAYS} days`}>
+        <SortedNews items={news} empty="No headlines." today={today} first={STORIES_SHOWN} />
       </Section>
     </div>
   ) : null;

@@ -31,5 +31,6 @@ export function datedByTransfers(sent: readonly Remittance[], costPaise: number,
   const total = sent.reduce((s, r) => s + r.minor, 0);
   const moves = sent.map((r) => ({ date: r.date, units: (units * r.minor) / total, paise: Math.round((costPaise * r.minor) / total) }));
   let held = 0;
+  // biome-ignore lint/suspicious/noAssignInExpressions: a running total, added up as it is read.
   return { moves, seen: [{ date: addDays(sent[0]!.date, -1), paise: 0 }, ...moves.map((m) => ({ date: m.date, paise: (held += m.paise) }))] };
 }

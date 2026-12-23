@@ -1,3 +1,4 @@
+import { BROKER_IDS, SOURCES } from "../sources/connection";
 import type { AssetsView } from "../db/queries";
 import type { TaxPosition } from "../db/tax";
 import { incomeTotal, slabsFor } from "../analysis/tax";
@@ -17,6 +18,9 @@ export const STALE_VALUATION_DAYS = 1;
 
 const SOURCE_LABELS: Record<string, string> = {
   indmoney: "INDmoney",
+  ...Object.fromEntries(BROKER_IDS.map((id) => [id, `${SOURCES[id].label} holdings`])),
+  nse_symbols: "Share symbols (NSE)",
+  balances: "Bank balances against payments",
   amfi: "MF scheme list (AMFI)",
   mfapi: "MF NAVs",
   yahoo: "Stock prices",
@@ -36,7 +40,7 @@ const SOURCE_LABELS: Record<string, string> = {
   sebi: "Mutual fund flows",
   rbi: "RBI rates",
   us_mood: "US mood",
-  alerts: "Phone notifications",
+  alerts: "Unusual moves",
   ai: "Counterfoil's read (AI)",
   nsi: "Small savings rates",
   fund_holdings: "Fund holdings",

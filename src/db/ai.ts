@@ -9,7 +9,7 @@ import { JUDGE_SYSTEM, jobOf, PROMPTS, promptHash, type PromptId, type PromptVer
 import type { StepOutcome } from "../collector/steps";
 import { STATEMENT_STALE_DAYS } from "../dashboard/attention";
 import { FUND_TARGETS } from "../dashboard/research";
-import { familyAdvice, holdingFacts, SPEND_MONTHS } from "./advice";
+import { familyAdvice, holdingFacts, USUAL_MONTHS } from "./advice";
 import { ownAnswer } from "./answers";
 import { fundOverlap, fundScorecard, holdingSignals, holdingsNews, marketOverview, overlapData, type AnalystView, type NewsItem } from "./markets";
 import { daysBetween } from "../lib/dates";
@@ -306,7 +306,7 @@ export async function nightChanges(db: D1Database, asOf: string): Promise<StateC
 
 /** Everything a question can be answered from: last night's stored sheets (worked out again if that night kept none) and the whole picture. */
 async function questionSheet(db: D1Database, today: string, asOf: string): Promise<FactSheet> {
-  const [nights, { advice }, flows, health] = await Promise.all([lastNights(db, asOf, "all"), familyAdvice(db, today, asOf), flowsByMonth(db, today, SPEND_MONTHS + 1), dataHealth(db, asOf)]);
+  const [nights, { advice }, flows, health] = await Promise.all([lastNights(db, asOf, "all"), familyAdvice(db, today, asOf), flowsByMonth(db, today, USUAL_MONTHS + 1), dataHealth(db, asOf)]);
   const [now, before] = nights;
   const stored = now?.asOf === asOf ? now.sheets : [];
   const of = (subject: string) => stored.find((x) => x.subject === subject);
@@ -317,7 +317,7 @@ async function questionSheet(db: D1Database, today: string, asOf: string): Promi
   return askSheet(sheets.portfolio, sheets.market, sheets.holdings, {
     night: periodOf(advice.night),
     changes: stored.length > 0 && before ? changesBetween(before.sheets, stored) : [],
-    money: moneyView(flows, today, SPEND_MONTHS),
+    money: moneyView(flows, today, USUAL_MONTHS),
     checks: checkup(advice.facts),
     unjudged: advice.facts.holdings.filter((h) => h.value > 0).flatMap((h) => {
       const v = verdictFor(h, investments);

@@ -34,6 +34,7 @@ const ICONS: Record<string, string> = {
   shield: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',
   repeat: '<path d="M4 10a7 7 0 0 1 12-4l3 3M19 5v4h-4M20 14a7 7 0 0 1-12 4l-3-3M5 19v-4h4"/>',
   play: '<path d="M7 5l11 7-11 7z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
   gift: '<path d="M4 10h16v4H4zM6 14v6h12v-6M12 10v10M12 10c-5 0-5-5-2-5 2 0 2 5 2 5s0-5 2-5c3 0 3 5-2 5"/>',
   dots: '<path d="M6 12h.01M12 12h.01M18 12h.01" style="stroke-width:2.6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -126,6 +127,7 @@ const Rail: FC<{ active: string; shell: Shell }> = ({ active, shell }) => (
       <a class="nav" href={n.href} aria-current={n.href === active ? "page" : undefined}>
         <Ico name={n.icon} />
         {n.label}
+        {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: a fix changes what a screen reader says. */}
         {n.href === "/" && shell.needs > 0 ? <em aria-label={`${shell.needs} need you`}>{shell.needs}</em> : null}
       </a>
     ))}

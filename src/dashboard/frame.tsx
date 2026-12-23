@@ -5,7 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { PRESETS } from "../ai/questions";
 import { latestValuationStatement, peopleStatement } from "../db/queries";
 import { daysBetween, istDate } from "../lib/dates";
-import { SOURCE_IDS } from "../sources/connection";
+import { ENDED_SQL } from "../sources/connection";
 import { STALE_VALUATION_DAYS } from "./attention";
 import { OnPhone } from "./charts";
 import { dayMonth, meIn, SELF_LABEL } from "./format";
@@ -60,7 +60,7 @@ export const saveNeeds = (c: Ctx, personId: string | null, count: number) => {
 export interface Front {
   asOf: string | null;
   people: Person[];
-  /** Something under Settings needs a look: a source not connected, a failed reading, a night missed. */
+  /** Something under Settings needs a look: a sign-in that ended, a failed reading, a night missed. */
   trouble: boolean;
 }
 
@@ -70,7 +70,7 @@ const TROUBLE_SQL = `WITH RECURSIVE s(source) AS (
     UNION ALL SELECT (SELECT MIN(source) FROM source_runs WHERE source > s.source) FROM s WHERE s.source IS NOT NULL)
   SELECT (SELECT COUNT(*) FROM s CROSS JOIN source_runs r ON r.id = (SELECT MAX(id) FROM source_runs WHERE source = s.source)
           WHERE r.status = 'failing' OR (r.status = 'partial' AND r.source IN ('indmoney', 'valuation'))) AS wrong,
-         (SELECT COUNT(*) FROM source_connections WHERE tokens_json IS NOT NULL) AS connected`;
+         (SELECT COUNT(*) FROM source_connections WHERE ${ENDED_SQL}) AS ended`;
 
 const fronts = new WeakMap<Ctx, Promise<Front>>();
 export function front(c: Ctx): Promise<Front> {
@@ -80,9 +80,9 @@ export function front(c: Ctx): Promise<Front> {
     const db = c.env.DB;
     const [valued, people, trouble] = await db.batch([latestValuationStatement(db), peopleStatement(db, "names"), db.prepare(TROUBLE_SQL)]);
     const asOf = (valued?.results[0] as { d: string | null } | undefined)?.d ?? null;
-    const t = trouble?.results[0] as { wrong: number; connected: number } | undefined;
+    const t = trouble?.results[0] as { wrong: number; ended: number } | undefined;
     const old = asOf !== null && daysBetween(asOf, istDate(new Date())) > STALE_VALUATION_DAYS;
-    return { asOf, people: (people?.results ?? []) as Person[], trouble: old || (t?.wrong ?? 0) > 0 || (t?.connected ?? 0) < SOURCE_IDS.length };
+    return { asOf, people: (people?.results ?? []) as Person[], trouble: old || (t?.wrong ?? 0) > 0 || (t?.ended ?? 0) > 0 };
   })();
   fronts.set(c, read);
   return read;

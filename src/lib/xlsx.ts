@@ -94,6 +94,12 @@ async function firstSheetPath(bytes: Uint8Array, entries: Map<string, ZipEntry>)
   return fallback;
 }
 
+/** The sheets by name, in order. */
+export async function sheetNames(bytes: Uint8Array): Promise<string[]> {
+  const workbook = (await readZipText(bytes, readZipDirectory(bytes), "xl/workbook.xml")) ?? "";
+  return [...workbook.matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => decodeXml(m[1] ?? ""));
+}
+
 export async function readFirstSheet(bytes: Uint8Array): Promise<string[][]> {
   const entries = readZipDirectory(bytes);
   const sharedXml = (await readZipText(bytes, entries, "xl/sharedStrings.xml")) ?? "";

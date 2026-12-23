@@ -1,7 +1,8 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import { dailyLinkRange, linkOwnTransfers } from "../db/ingest";
 import type { Fetcher } from "../prices/sources";
-import { pullIndmoney, pullIndmoneyMarket } from "../sources/pull";
+import { isBrokerId, listConnections } from "../sources/connection";
+import { pullBroker, pullIndmoney, pullIndmoneyMarket } from "../sources/pull";
 import {
   fetchFxHistory,
   fetchPriceHistory,
@@ -16,10 +17,9 @@ import {
 import { recordDividends } from "../valuation/events";
 import { rebuildLots, valuePortfolio } from "../valuation/run";
 import { storePeriodReturns } from "../db/periods";
-import { sortNews } from "../ai/decide";
+import { placed, sortNews } from "../ai/decide";
 import { refreshDecisions } from "../db/decisions";
-import { sendAlerts, sendStopped } from "../db/alerts";
-import { nightNeeds } from "../db/needs";
+import { findMoves } from "../db/needs";
 import { buildSheets, compareSubjects, neuronsLeft, nightFailed, nightWithin, saveNight, type NightNotes } from "../db/ai";
 import {
   backfillNseIndex,
@@ -50,16 +50,17 @@ import {
   listPriceTargets,
   recordSourceRuns,
   resolveMfSchemes,
+  resolveTickers,
   type StepOutcome,
 } from "./steps";
 
-// Daily collector: INDmoney, NAVs, prices, FX → value → holdings_daily → XIRR → net worth
+// Daily collector: INDmoney, connected brokers, NAVs, prices, FX → value → holdings_daily → XIRR → net worth
 // → net worth for any day not valued yet → source_runs.
 // Every fetch is its own step so each stays inside the Free plan's 10 ms CPU.
 //
 // Workers Free allows 50 outside calls per invocation, and steps that run back to back share one: a
 // first full pull can use them up, and every later step is then refused. So one run is a chain
-// of instances (indmoney → prices → history → markets → research → ai → alerts); each part starts the next and hands on
+// of instances (indmoney → prices → history → markets → research → ai → moves); each part starts the next and hands on
 // its outcomes, and the last part records them. D1 allows 50 queries per invocation too, so the markets part only
 // fetches and stores, and the research part computes from what is stored. ⚠ That a new instance gets a fresh budget is inferred; the docs don't say.
 
@@ -87,13 +88,7 @@ async function sourceStep1(step: WorkflowStep, name: string, source: string, run
 
 export class CollectorWorkflow extends WorkflowEntrypoint<Env, CollectorParams> {
   override async run(event: WorkflowEvent<CollectorParams>, step: WorkflowStep): Promise<void> {
-    try {
-      await this.collect(event, step);
-    } catch (error) {
-      // A step out of retries ends the night here: say so, then let the run show as failed.
-      await step.do("tell the phone", { retries: { limit: 0, delay: 0 } }, () => sendStopped(this.env.DB, this.env, (input, init) => fetch(input, init), event.payload.asOf)).catch(() => undefined);
-      throw error;
-    }
+    await this.collect(event, step);
   }
 
   private async collect(event: WorkflowEvent<CollectorParams>, step: WorkflowStep): Promise<void> {
@@ -110,6 +105,8 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, CollectorParams> 
     if (part === "indmoney") {
       outcomes.push(...(await sourceStep(step, "indmoney sync", "indmoney", () => pullIndmoney(db, asOf))));
       outcomes.push(...(await sourceStep(step, "indmoney market data", "indmoney_market", () => pullIndmoneyMarket(db, asOf))));
+      const brokers = await step.do("connected brokers", async () => (await listConnections(db)).flatMap((c) => (c.connectedAt && isBrokerId(c.source) ? [c.source] : [])));
+      for (const broker of brokers) outcomes.push(...(await sourceStep(step, `${broker} holdings`, broker, () => pullBroker(db, broker, asOf))));
       await step.do("rebuild lots", () => rebuildLots(db));
       outcomes.push(await sourceStep1(step, "dividends", "dividends", async () => ({ source: "dividends", ok: true, ...(await recordDividends(db)) })));
       await next("prices");
@@ -193,7 +190,7 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, CollectorParams> 
         if (target.query !== null) await step.sleep(`news ${target.subject} pause`, NEWS_QUERY_PAUSE);
       }
       await step.do("prune news", () => pruneNews(db));
-      outcomes.push(await sourceStep1(step, "sort news", "news_sort", () => sortNews(db, fetcher, this.env.GEMINI_API_KEY)));
+      outcomes.push(await sourceStep1(step, "sort news", "news_sort", () => sortNews(db, placed(this.env.SELF, fetcher), this.env.GEMINI_API_KEY)));
       outcomes.push(await sourceStep1(step, "decisions", "decisions", () => refreshDecisions(db, fetcher, asOf)));
       outcomes.push(await sourceStep1(step, "fund holdings", "fund_holdings", () => syncFundHoldings(db, fetcher)));
       await next("ai");
@@ -221,24 +218,20 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, CollectorParams> 
         }
         outcomes.push(await sourceStep1(step, "ai save", "ai", () => saveNight(db, night)));
       }
-      await next("alerts");
+      await next("moves");
       return;
     }
 
-    if (part === "alerts") {
-      // Phone notifications from everything the run stored, then the run's one source_runs row per source.
-      // Home's own list is worked out first, in its own step; without it the other messages still go.
-      const needs = await step.do("needs", SOURCE_STEP, () => nightNeeds(db, asOf)).catch((error: unknown) => {
-        console.error("nightly needs failed", error instanceof Error ? error.message.slice(0, 200) : "unknown");
-        return null;
-      });
-      outcomes.push(await sourceStep1(step, "alerts", "alerts", () => sendAlerts(db, this.env, fetcher, asOf, outcomes, needs)));
+    if (part === "moves") {
+      // The day's unusual moves, for Home, then the run's one source_runs row per source.
+      outcomes.push(await sourceStep1(step, "unusual moves", "alerts", () => findMoves(db, asOf)));
       await step.do("record source runs", () => recordSourceRuns(db, asOf, startedAt, outcomes));
       return;
     }
 
     // ⚠ One outside call and one or two queries per price target: past about 30 instruments this part needs splitting too.
     outcomes.push(await step.do("resolve MF schemes", () => resolveMfSchemes(db, fetcher)));
+    outcomes.push(await step.do("share symbols", () => resolveTickers(db, fetcher)));
     outcomes.push(await step.do("fx rates", () => fetchFxRates(db, fetcher)));
     const { targets, needsGold } = await step.do("price targets", () => listPriceTargets(db));
     for (const target of targets) {

@@ -1,20 +1,21 @@
 import { z } from "zod";
 import { cards, type Card } from "../analysis/advice";
 import { checkHoldings, NEWS_DAYS, type CheckedHolding } from "../analysis/checks";
-import { moneyView, type MoneyView } from "../analysis/money";
-import { forPhone, needsFrom, type HoldingMove, type Needs, type PhoneNeed } from "../analysis/needs";
+import type { MoneyView } from "../analysis/money";
+import { unusualMove, type PricePoint } from "../analysis/moves";
+import { needsFrom, type HoldingMove, type Needs } from "../analysis/needs";
+import type { StepOutcome } from "../collector/steps";
 import { oddPayments, regularBuys, type Buy, type Sip } from "../analysis/sips";
 import { duesFor, mergeDues, sourceLabel, taxDues, upcomingDues } from "../dashboard/attention";
 import { payee } from "../dashboard/payee";
 import { addDays, daysBetween, nowIso } from "../lib/dates";
-import { SOURCE_IDS, SOURCES } from "../sources/connection";
+import { ENDED_SQL, SOURCE_IDS, SOURCES } from "../sources/connection";
 import { OWN_STALE_DAYS } from "../valuation/own";
-import { meIn } from "../dashboard/format";
-import { familyAdvice, SPEND_MONTHS, type Advice } from "./advice";
+import type { Advice } from "./advice";
 import type { dueChecks } from "./decisions";
 import { holdingSignalsStatement, indexYear, indexYearStatement, recentNewsStatement, scoredNews, signalsById } from "./markets";
 import { prefsOf, prefsStatement, type Prefs } from "./prefs";
-import { dataHealth, flowSql, listPeople, narrationRail, type AssetsView, type DataHealth } from "./queries";
+import { flowSql, narrationRail, type AssetsView, type DataHealth } from "./queries";
 import type { TaxPosition } from "./tax";
 
 // What "Needs you" reads besides what Home already has: the switches and limits, the last two weeks' payments, the
@@ -63,11 +64,11 @@ export interface NeedsReads {
   moves: HoldingMove[];
   buys: Buy[];
   payments: { id: number; date: string; merchant: string | null; narration: string | null; minor: number; category: string | null; earlier: number | null; since: string }[];
-  connected: Set<string>;
+  ended: Set<string>;
 }
 
 export async function readNeeds(db: D1Database, today: string, personId: string | null): Promise<NeedsReads> {
-  const [prefs, signals, news, index, moved, buys, payments, connected] = await db.batch<unknown>([
+  const [prefs, signals, news, index, moved, buys, payments, ended] = await db.batch<unknown>([
     prefsStatement(db),
     holdingSignalsStatement(db),
     recentNewsStatement(db, addDays(today, -NEWS_DAYS)),
@@ -75,7 +76,7 @@ export async function readNeeds(db: D1Database, today: string, personId: string 
     db.prepare("SELECT value FROM settings WHERE key = ?").bind(MOVES),
     buysStatement(db, today, personId),
     paymentsStatement(db, today, personId),
-    db.prepare("SELECT source FROM source_connections WHERE tokens_json IS NOT NULL"),
+    db.prepare(`SELECT source FROM source_connections WHERE ${ENDED_SQL}`),
   ]);
   const rows = <T>(r: D1Result<unknown> | undefined) => (r?.results ?? []) as T[];
   const stored = rows<{ value: string }>(moved)[0]?.value;
@@ -87,13 +88,39 @@ export async function readNeeds(db: D1Database, today: string, personId: string 
     moves: stored ? moves.catch([]).parse(JSON.parse(stored)) : [],
     buys: rows(buys),
     payments: rows(payments),
-    connected: new Set(rows<{ source: string }>(connected).map((r) => r.source)),
+    ended: new Set(rows<{ source: string }>(ended).map((r) => r.source)),
   };
 }
 
-/** The nightly run's unusual moves, kept for Home. */
-export const saveMovesStatement = (db: D1Database, found: readonly HoldingMove[]) =>
-  db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(MOVES, JSON.stringify(found), nowIso());
+/** Price history read for the unusual-move check: a year of trading days and some slack. */
+const PRICE_LOOKBACK_DAYS = 400;
+/** The id is from when this step also sent phone alerts (until 2026-12-21). A new one would leave the last of those standing on the Data page for good. */
+const MOVES_SOURCE = "alerts";
+
+/** The night's unusual moves, kept for Home. */
+export async function findMoves(db: D1Database, asOf: string): Promise<StepOutcome> {
+  const { results } = await db
+    .prepare(
+      `SELECT p.instrument_id AS id, COALESCE(i.name, i.symbol) AS name, p.price_date AS date, p.price
+       FROM prices_daily p JOIN instruments i ON i.id = p.instrument_id
+       WHERE p.instrument_id IN (SELECT instrument_id FROM holdings_daily WHERE as_of = ?1 AND value_inr_paise > 0) AND p.price_date >= ?2
+       ORDER BY p.instrument_id, p.price_date`,
+    )
+    .bind(asOf, addDays(asOf, -PRICE_LOOKBACK_DAYS))
+    .all<{ id: number; name: string } & PricePoint>();
+  const series = new Map<number, { name: string; points: PricePoint[] }>();
+  for (const r of results) {
+    const one = series.get(r.id) ?? { name: r.name, points: [] };
+    one.points.push({ date: r.date, price: r.price });
+    series.set(r.id, one);
+  }
+  const found: HoldingMove[] = [...series].map(([id, one]) => unusualMove(id, one.name, one.points, asOf)).filter((m) => m !== null);
+  await db
+    .prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(MOVES, JSON.stringify(found), nowIso())
+    .run();
+  return { source: MOVES_SOURCE, ok: true, rows: found.length };
+}
 
 export interface NeedsContext {
   today: string;
@@ -144,19 +171,10 @@ export function buildNeeds(reads: NeedsReads, c: NeedsContext): NeedsView {
     cards: suggested,
     tax: c.tax,
     health: c.health,
-    unconnected: SOURCE_IDS.filter((s) => !reads.connected.has(s)).map((source) => ({ source, label: SOURCES[source].label })),
+    unconnected: SOURCE_IDS.filter((s) => reads.ended.has(s)).map((source) => ({ source, label: SOURCES[source].label })),
     lookBacks: c.lookBacks.filter(theirs),
     staleBalances: assets.own.filter((b) => theirs(b) && daysBetween(b.asOf, today) > OWN_STALE_DAYS),
     sourceLabel,
   });
   return { items, fine, holdings, sips, cards: suggested };
-}
-
-/** For the phone: what Home's own list holds on the view it opens on (Me, or the family where no one is). */
-export async function nightNeeds(db: D1Database, asOf: string): Promise<PhoneNeed[]> {
-  const personId = meIn(await listPeople(db, "names"));
-  const [{ advice, assets, people, flows, tax, prefs }, reads, health] = await Promise.all([familyAdvice(db, asOf, asOf, personId), readNeeds(db, asOf, personId), dataHealth(db, asOf)]);
-  const nameOf = (id: string) => people.find((p) => p.id === id)?.displayName ?? id;
-  const view = buildNeeds(reads, { today: asOf, personId, nameOf, advice, money: moneyView(flows, asOf, SPEND_MONTHS), assets, health, tax, lookBacks: [] });
-  return forPhone(view, asOf, prefs.off, advice.hidden);
 }

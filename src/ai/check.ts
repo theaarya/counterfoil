@@ -33,7 +33,7 @@ export function renderSheet(sheet: FactSheet): string {
 }
 
 // [f1], [f1, n2], and 【f1】, the form gpt-oss writes by habit.
-const CITE = /[\[【]\s*([fn]\d+(?:\s*,\s*[fn]\d+)*)\s*[\]】]/g;
+const CITE = /[[【]\s*([fn]\d+(?:\s*,\s*[fn]\d+)*)\s*[\]】]/g;
 // Signs, thousands separators and decimals; "−" is the typographic minus the app writes.
 const NUMBER = /[+−-]?\d[\d,]*(?:\.\d+)?/g;
 /** Words that turn a description into advice. "buy" and "sell" are allowed only when a cited fact uses them (analysts' ratings). */

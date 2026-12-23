@@ -9,6 +9,9 @@ import { istDate } from "../lib/dates";
 export const SOURCE_URLS = {
   mfapiLatest: (schemeCode: string) => `https://api.mfapi.in/mf/${encodeURIComponent(schemeCode)}/latest`,
   amfiNavAll: "https://portal.amfiindia.com/spages/NAVAll.txt",
+  /** Every share and ETF on the NSE with its symbol and ISIN. */
+  nseShares: "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+  nseEtfs: "https://nsearchives.nseindia.com/content/equities/eq_etfseclist.csv",
   yahooChart: (ticker: string) => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=5d&interval=1d&events=div%2Csplit`,
   frankfurterLatest: (base: string, quote: string) => `https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${quote}`,
   // Daily history, for rebuilding net worth before the collector ran.

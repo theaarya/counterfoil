@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { placed } from "../src/ai/decide";
 import { handleFetch } from "../src/auth/oauth";
 import { ACCESS_VARS, accessJwt, stubAccessCerts } from "./helpers/access";
 import { createTestDb } from "./helpers/d1";
@@ -62,7 +63,10 @@ describe("Cloudflare Access check", () => {
     const env = prodEnv() as Parameters<typeof import("../src/auth/guard").accessAllows>[0];
     const answer = globalThis.fetch;
     let asked = 0;
-    vi.stubGlobal("fetch", (input: RequestInfo | URL) => (asked++, answer(input)));
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+      asked++;
+      return answer(input);
+    });
     const justStarted = async () => {
       vi.resetModules();
       return (await import("../src/auth/guard")).accessAllows;
@@ -83,10 +87,9 @@ describe("Cloudflare Access check", () => {
     expect(asked).toBe(3);
   });
 
-  it("guards the consent page, connections and statement upload too, and fails closed without its vars", async () => {
+  it("guards the consent page, connections and every page too, and fails closed without its vars", async () => {
     const env = prodEnv();
     for (const path of ["/authorize", "/data", "/connections/indmoney/callback"]) expect((await send(env, path)).status).toBe(403);
-    expect((await send(env, "/ingest/statement", { method: "POST" })).status).toBe(403);
     const bare = prodEnv({ ACCESS_AUD: undefined });
     expect((await send(bare, "/", { jwt: await accessJwt() })).status).toBe(503);
     expect((await send(bare, "/authorize", { jwt: await accessJwt() })).status).toBe(503);
@@ -171,5 +174,39 @@ describe("MCP OAuth", () => {
     const back = new URL(denied.headers.get("location") ?? "");
     expect(back.searchParams.get("error")).toBe("access_denied");
     expect(back.searchParams.get("state")).toBe("s2");
+  });
+});
+
+describe("the question asked from where the Worker is placed", () => {
+  const google = (seen: { url: string; key: string | null; body: string }[]) =>
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen.push({ url, key: new Headers(init.headers).get("x-goog-api-key"), body: String(init.body) });
+      return Response.json({ answers: {} });
+    });
+  const ask = { method: "POST", headers: { "x-goog-api-key": "callers-key" }, body: '{"q":1}' };
+
+  it("goes through the Worker itself to Google's one address, with the caller's key and body", async () => {
+    const seen: Parameters<typeof google>[0] = [];
+    google(seen);
+    const env = prodEnv({ GEMINI_API_KEY: "own-key" });
+    const self = { fetch: (url: string, init?: RequestInit) => handleFetch(new Request(url, init), env, ctx) };
+    const fromHere = async () => {
+      throw new Error("asked from the nightly run's place");
+    };
+    expect((await placed(self, fromHere)("https://elsewhere.example", ask)).status).toBe(200);
+    expect(seen).toEqual([{ url: "https://generativelanguage.googleapis.com/v1beta/decisions", key: "callers-key", body: '{"q":1}' }]);
+    // Without the binding, as in local work, it is asked directly.
+    await expect(placed(undefined, fromHere)("https://elsewhere.example", ask)).rejects.toThrow("nightly run's place");
+  });
+
+  it("lends nobody the app's key, and is not there at the app's own address", async () => {
+    const seen: Parameters<typeof google>[0] = [];
+    google(seen);
+    const env = prodEnv({ GEMINI_API_KEY: "own-key" });
+    await handleFetch(new Request("https://placed.internal/", { method: "POST", body: "{}" }), env, ctx);
+    expect(seen.map((s) => s.key)).toEqual([""]);
+    seen.length = 0;
+    expect((await send(env, "/", ask)).status).not.toBe(200);
+    expect(seen.filter((s) => s.url.includes("googleapis"))).toEqual([]);
   });
 });

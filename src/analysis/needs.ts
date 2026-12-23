@@ -1,4 +1,4 @@
-// "Needs you": everything that is off, in one list, shared by Home and the phone. Pure: facts in, items out. Each item
+// "Needs you": everything that is off, in one list on Home. Pure: facts in, items out. Each item
 // says what happened and what to do about it in plain words, and carries a key naming this one occurrence, so done,
 // snoozed and sent are remembered against it and a new occurrence asks again.
 
@@ -12,9 +12,10 @@ import { categoryLabel, compactInr, dayMonth, dueIn, inr, pct } from "../dashboa
 import { daysBetween } from "../lib/dates";
 import type { Card } from "./advice";
 import type { CheckedHolding } from "./checks";
-import type { MoneyView } from "./money";
+import { paidByTheYear, type MoneyView } from "./money";
 import type { Odd, Sip } from "./sips";
 import { RULES } from "./tax";
+import { ALL_MATCH, BALANCE_GAP } from "../valuation/balances";
 
 export type Group = "investments" | "spending" | "bills" | "upkeep";
 
@@ -81,7 +82,6 @@ const NEW_CATEGORY_SHARE = 0.1;
 export const UNDER_COST = 0.15;
 /** Tax lines are named once this share of the way is gone. */
 const NEAR = 0.9;
-const NEAR_GST = 0.8;
 const NEW_TOOL_DAYS = 14;
 /** Yesterday's and today's moves: an older one is history. */
 const MOVE_DAYS = 3;
@@ -142,7 +142,7 @@ function spending(f: NeedFacts): Needs {
   const usualAll = f.money.usual?.spent ?? 0;
   if (f.money.usual) {
     const over = f.money.categories
-      .filter((c) => c.category !== "uncategorised" && (c.usual > 0 ? c.now > c.usual * line && c.now - c.usual >= OVER_MIN_MINOR : c.now >= Math.max(OVER_MIN_MINOR, usualAll * NEW_CATEGORY_SHARE)))
+      .filter((c) => c.category !== "uncategorised" && !paidByTheYear(c.category) && (c.usual > 0 ? c.now > c.usual * line && c.now - c.usual >= OVER_MIN_MINOR : c.now >= Math.max(OVER_MIN_MINOR, usualAll * NEW_CATEGORY_SHARE)))
       .sort((a, b) => b.now - b.usual - (a.now - a.usual));
     for (const c of over) {
       items.push({
@@ -199,19 +199,15 @@ function bills(f: NeedFacts): Needs {
       quiet = false;
       items.push({ key: key("rebate", p.id, year, income > top ? "over" : "near"), kind: "tax", group: "bills", act: income > top, title: income > top ? `${name}income is past ${compactInr(top * 100)}, where tax starts` : `${name}${rupees(top - income)} more income before tax starts`, why: `This year's estimate is ${rupees(income)}; up to ${compactInr(top * 100)} there is no tax on it.`, go: "Open Tax", href: "/tax" });
     }
-    const gst = RULES.gstReceipts;
-    if (p.basis === "presumptive_professional" && p.receiptsYtd >= gst * NEAR_GST) {
-      quiet = false;
-      items.push({ key: key("gst", p.id, year, p.receiptsYtd > gst ? "over" : "near"), kind: "tax", group: "bills", act: p.receiptsYtd > gst, title: `${name}work income is ${p.receiptsYtd > gst ? "past" : "close to"} ${compactInr(gst * 100)}, the GST line`, why: `${rupees(p.receiptsYtd)} since April. Past the line a GST registration is needed, even for clients abroad. Ask a CA.`, go: "Open Tax", href: "/tax" });
-    }
   }
   for (const p of (f.tax?.people ?? []).filter((x) => f.personId === null || x.id === f.personId)) {
+    if (!p.asksPayers) continue;
     const unsaid = p.payers.filter((x) => x.work === null).length;
-    if (unsaid === 0) continue;
     quiet = false;
     items.push({ key: key("payers", p.id, year, unsaid), kind: "tax", group: "bills", act: true, title: f.personId === null ? `Say who pays ${p.name} for work` : "Say who pays you for work", why: `${plural(unsaid, "payer")} since April ${unsaid === 1 ? "isn't" : "aren't"} counted as income until you do, so this year's tax may read too low.`, go: "Choose", href: f.personId === null ? `/tax?person=${encodeURIComponent(p.id)}#payers` : "/tax#payers" });
   }
   if (quiet && f.tax) fine.push("No tax line is close");
+
   return { items, fine };
 }
 
@@ -220,7 +216,7 @@ function upkeep(f: NeedFacts): Needs {
   const fine: string[] = [];
   const add = (k: string, act: boolean, title: string, why: string, go: string, href: string, kind: Kind | null = "conn") => items.push({ key: k, kind, group: "upkeep", act, title, why, go, href });
   const h = f.health;
-  for (const s of f.unconnected) add(key("off", s.source), true, `${s.label} isn't connected`, "Its figures stay as they are until you sign in again.", "Connect", "/settings#connections");
+  for (const s of f.unconnected) add(key("off", s.source), true, `${s.label} needs you to sign in again`, "Its figures stay as last read until then.", "Sign in", "/settings/connect#signin");
   const age = h.latestValuation ? daysBetween(h.latestValuation, f.today) : null;
   if (age !== null && age > STALE_VALUATION_DAYS) add(key("old", h.latestValuation as string), true, `Figures are ${age} days old`, `Last worked out on ${dayMonth(h.latestValuation as string)}. The nightly run may have stopped.`, "Check", "/settings#data");
   const off = new Set(f.unconnected.map((u) => u.source));
@@ -241,7 +237,11 @@ function upkeep(f: NeedFacts): Needs {
   for (const t of h.newTools) {
     if (daysBetween(t.since, f.today) <= NEW_TOOL_DAYS) add(key("tool", t.source, t.name), false, `${f.sourceLabel(t.source)} can do something new`, `${t.name.replaceAll("_", " ")}, since ${dayMonth(t.since)}.`, "See", "/settings#connections");
   }
-  if (h.openReviewItems.length > 0) add(key("review", h.openReviewItems[0]?.id ?? 0), false, `${plural(h.openReviewItems.length, "row")} to review`, "Transfers or rows that could not be placed.", "Review", "/settings/data#review");
+  const gaps = h.openReviewItems.filter((r) => r.kind === BALANCE_GAP);
+  for (const g of gaps) add(key("gap", g.id), true, "A bank account doesn't add up", `${g.detail}. A payment may be missing or in twice: compare with the bank's app.`, "See", "/settings/data#review");
+  if (gaps.length === 0 && h.sources.some((s) => s.source === "balances" && s.status === "ok" && s.detail === ALL_MATCH)) fine.push("Every bank balance matches its payments");
+  const rows = h.openReviewItems.filter((r) => r.kind !== BALANCE_GAP);
+  if (rows.length > 0) add(key("review", rows[0]?.id ?? 0), false, `${plural(rows.length, "row")} to review`, "Transfers or rows that could not be placed.", "Review", "/settings/data#review");
   if (h.stalePrices.length > 0) add(key("price", h.stalePrices.length, f.today.slice(0, 7)), false, plural(h.stalePrices.length, "old price"), h.stalePrices.slice(0, 3).map((p) => p.symbol).join(", "), "See", "/settings/data#prices");
   else if (h.latestValuation) fine.push("Every price is recent");
   for (const d of f.lookBacks) add(key("look", d.id, d.months), false, `Look back: ${plainName(d.name)}`, `You decided "${ACTIONS[d.action].toLowerCase()}" ${d.months} months ago. Was it right?`, "Answer", `/wealth/decisions#d-${d.id}`, null);
@@ -275,22 +275,4 @@ export function needsFrom(f: NeedFacts): Needs {
     items: parts.flatMap((p) => p.items).filter(on).sort((a, b) => Number(b.act) - Number(a.act)),
     fine: parts.flatMap((p) => p.fine),
   };
-}
-
-/** One thing for the phone. */
-export interface PhoneNeed {
-  key: string;
-  title: string;
-  why: string;
-  href: string;
-}
-
-/** What buzzes: new things worth knowing away from Home. Bills, moves and changed verdicts have their own messages; chores wait on Home. */
-const PHONE = /^(over|odd|rebate|gst|share|under|news|sip|idle|harvest|regular|steer|sellback):/;
-
-export function forPhone(needs: Needs & { holdings: readonly CheckedHolding[] }, today: string, off: readonly Kind[], hidden: ReadonlySet<string>): PhoneNeed[] {
-  const strong = off.includes("strong")
-    ? []
-    : needs.holdings.filter((h) => h.checks.strong).map((h) => ({ key: key("strong", h.fact.instrumentId, quarter(today)), title: `${plainName(h.fact.name)} passes every check`, why: `${h.checks.why}. A reason to look, not a forecast.`, href: `/wealth/${h.fact.instrumentId}` }));
-  return [...needs.items.filter((n) => PHONE.test(n.key)).map(({ key, title, why, href }) => ({ key, title, why, href })), ...strong].filter((n) => !hidden.has(n.key));
 }

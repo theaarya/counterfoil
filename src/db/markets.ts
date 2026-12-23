@@ -1,7 +1,7 @@
-import { TELLING_FROM } from "../analysis/checks";
-import { groupStories, ruleMatters } from "../analysis/news";
+import { NEWS_DAYS, TELLING_FROM } from "../analysis/checks";
+import { BAD_TO, groupStories, MATTERS_FROM, newsTone, ruleMatters, type NewsTone } from "../analysis/news";
 import { lookThrough, pairOverlaps, type HeldFund, type LookThrough, type Pair } from "../analysis/overlap";
-import { NSE_INDICES, newsName, US_INDICES, VALUATION_INDICES, VIX_SERIES } from "../markets/collect";
+import { NSE_INDICES, newsName, US_INDICES, US_VIX_SERIES, VALUATION_INDICES, VIX_SERIES } from "../markets/collect";
 import { addDays, daysBetween } from "../lib/dates";
 import type { HoldingRow } from "./queries";
 
@@ -50,6 +50,8 @@ export interface NewsItem {
   publishedAt: string;
   /** How likely it is to matter to the holding, 0 to 1: a decision model's score, else by rules on its kind. */
   matters: number;
+  /** Good news for the holding above 0, bad below, as the decision model read it; null when it hasn't. */
+  tone: number | null;
   /** What the story is about ("Results", "Rating", …), or null when no rule fits. */
   topic: string | null;
   /** Other publishers' versions of the same story, folded under this one. */
@@ -57,25 +59,23 @@ export interface NewsItem {
 }
 
 type StoredNews = Omit<NewsItem, "topic" | "more" | "matters"> & { matters: number | null };
-const NEWS_COLUMNS = "subject, kind, title, url, publisher, published_at AS publishedAt, matters";
-/** Analysis and opinion rows a list keeps, so reporting isn't crowded out (Seeking Alpha runs several a day on big names). */
+const NEWS_COLUMNS = "subject, kind, title, url, publisher, published_at AS publishedAt, matters, tone";
+/** Opinions and price talk a list keeps, so reporting isn't crowded out (Seeking Alpha runs several a day on big names). */
 const MAX_VIEWS = 3;
 /** Headlines read per subject before folding repeats into stories. */
 const NEWS_READ_PER_SUBJECT = 30;
 
-/** Fold repeats into stories, keep at most `maxViews` analysis or opinion rows, newest story first. */
+/**
+ * Gather repeats into stories: the ones that matter first, then the rest with at most `maxViews` analysis or opinion rows,
+ * each newest first. A story is good or bad news as its shown headline was read, else as another version of it was.
+ */
 function stories(rows: StoredNews[], name: string | null, limit: number, maxViews = MAX_VIEWS): NewsItem[] {
+  const scored = scoredNews(rows);
+  const told = (items: typeof scored): NewsItem[] =>
+    groupStories(items, name).map(({ lead, members, label, more }) => ({ ...lead, tone: lead.tone ?? members.find((m) => m.tone !== null)?.tone ?? null, topic: label, more }));
   let views = 0;
-  const out: NewsItem[] = [];
-  for (const s of groupStories(rows, name)) {
-    if (out.length >= limit) break;
-    if (s.label === "Analysis" || s.label === "View") {
-      if (views >= maxViews) continue;
-      views++;
-    }
-    out.push({ ...s.lead, matters: s.lead.matters ?? ruleMatters(s.lead), topic: s.label, more: s.more });
-  }
-  return out;
+  const rest = told(scored.filter((n) => n.matters < MATTERS_FROM)).filter((n) => (n.topic !== "Analysis" && n.topic !== "View") || ++views <= maxViews);
+  return [...told(scored.filter((n) => n.matters >= MATTERS_FROM)), ...rest].slice(0, limit);
 }
 
 export interface Reading {
@@ -237,7 +237,7 @@ export const indexYear = (row: unknown) => (row as { india: number | null; us: n
 
 /** Headlines on holdings since a day that may change the case for one, newest first: the model's score, or rules for one it hasn't read. */
 export const recentNewsStatement = (db: D1Database, since: string) =>
-  db.prepare(`SELECT ${NEWS_COLUMNS} FROM news_items WHERE subject >= 'ins:' AND subject < 'ins;' AND published_at >= ? AND (matters IS NULL OR matters >= ?) ORDER BY published_at DESC LIMIT 300`).bind(since, TELLING_FROM);
+  db.prepare(`SELECT ${NEWS_COLUMNS} FROM news_items WHERE subject >= 'ins:' AND subject < 'ins;' AND published_at >= ? AND (matters IS NULL OR matters >= ? OR (matters >= ? AND tone <= ?)) ORDER BY published_at DESC LIMIT 300`).bind(since, TELLING_FROM, MATTERS_FROM, BAD_TO);
 export const scoredNews = (rows: readonly unknown[]) => (rows as StoredNews[]).map((n) => ({ ...n, matters: n.matters ?? ruleMatters(n) }));
 
 export async function holdingSignal(db: D1Database, instrumentId: number): Promise<SignalRow | null> {
@@ -269,15 +269,19 @@ export function analystView(db: D1Database, instrumentId: number): Promise<Analy
     .first<AnalystView>();
 }
 
-export async function newsFor(db: D1Database, subject: string, limit = 10): Promise<NewsItem[]> {
+/** A holding's page lists every story that matters, however busy the share, and fills up to this many with the rest. */
+const HOLDING_STORIES = 40;
+/** The last NEWS_DAYS of one holding: the same window and the same stories `weekTones` counts. */
+export async function newsFor(db: D1Database, subject: string, today: string): Promise<NewsItem[]> {
   // The holding's own name is left out when comparing headlines, so "Acme falls" and "Acme rises" stay apart.
   const id = /^ins:(\d+)$/.exec(subject)?.[1];
   const [news, named] = await db.batch<StoredNews | { name: string | null }>([
-    db.prepare(`SELECT ${NEWS_COLUMNS} FROM news_items WHERE subject = ? ORDER BY published_at DESC LIMIT ?`).bind(subject, NEWS_READ_PER_SUBJECT),
-    db.prepare("SELECT name FROM instruments WHERE id = ?").bind(id === undefined ? null : Number(id)),
+    db.prepare(`SELECT ${NEWS_COLUMNS} FROM news_items WHERE subject = ? AND published_at >= ? ORDER BY published_at DESC`).bind(subject, addDays(today, -NEWS_DAYS)),
+    db.prepare("SELECT COALESCE(name, symbol) AS name FROM instruments WHERE id = ?").bind(id === undefined ? null : Number(id)),
   ]);
   const name = (named?.results[0] as { name: string | null } | undefined)?.name ?? null;
-  return stories((news?.results ?? []) as StoredNews[], name, limit);
+  const all = stories((news?.results ?? []) as StoredNews[], name, Infinity);
+  return all.slice(0, Math.max(HOLDING_STORIES, all.filter((n) => n.matters >= MATTERS_FROM).length));
 }
 
 /** Market headlines shown on Markets. */
@@ -285,13 +289,13 @@ const MARKET_NEWS_SHOWN = 12;
 /** Each holding's newest stories get at most this many rows of the combined list, so one busy name can't fill it. */
 export const NEWS_PER_HOLDING = 3;
 
-/** Holdings' stories and filings, newest first, with the holding's name; one analysis or opinion row per holding at most. */
+/** Holdings' stories and filings, newest first, with the holding's name; what matters first, and one mere opinion per holding at most. */
 export async function holdingsNews(db: D1Database, limit = 30): Promise<(NewsItem & { label: string })[]> {
   const prefix = "ins:";
   const { results } = await db
     .prepare(
-      `SELECT subject, kind, title, url, publisher, publishedAt, matters, name FROM (
-         SELECT n.subject, n.kind, n.title, n.url, n.publisher, n.published_at AS publishedAt, n.matters, COALESCE(i.name, i.symbol) AS name,
+      `SELECT subject, kind, title, url, publisher, publishedAt, matters, tone, name FROM (
+         SELECT n.subject, n.kind, n.title, n.url, n.publisher, n.published_at AS publishedAt, n.matters, n.tone, COALESCE(i.name, i.symbol) AS name,
                 ROW_NUMBER() OVER (PARTITION BY n.subject ORDER BY n.published_at DESC) AS rn
          FROM news_items n ${instrumentJoin("n.subject")} WHERE n.subject >= ? AND n.subject < ?)
        WHERE rn <= ? ORDER BY subject, publishedAt DESC`,
@@ -308,6 +312,53 @@ export async function holdingsNews(db: D1Database, limit = 30): Promise<(NewsIte
     .flatMap(({ label, items }) => stories(items, label, NEWS_PER_HOLDING, 1).map((n) => ({ ...n, label })))
     .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
     .slice(0, limit);
+}
+
+/** This week's stories that matter on each holding, counted by what they mean for it: the same stories its own page lists. */
+export async function weekTones(db: D1Database, today: string): Promise<{ instrumentId: number; label: string; tone: NewsTone }[]> {
+  const prefix = "ins:";
+  const { results } = await db
+    .prepare(
+      `SELECT n.subject, n.kind, n.title, n.url, n.publisher, n.published_at AS publishedAt, n.matters, n.tone, COALESCE(i.name, i.symbol) AS name
+       FROM news_items n ${instrumentJoin("n.subject")}
+       WHERE n.subject >= ? AND n.subject < ? AND n.published_at >= ? AND (n.matters IS NULL OR n.matters >= ?) ORDER BY n.subject, n.published_at DESC`,
+    )
+    .bind(prefix, prefixEnd(prefix), addDays(today, -NEWS_DAYS), MATTERS_FROM)
+    .all<StoredNews & { name: string | null }>();
+  const bySubject = new Map<string, { name: string | null; items: StoredNews[] }>();
+  for (const { name, ...item } of results) {
+    const entry = bySubject.get(item.subject) ?? { name, items: [] };
+    entry.items.push(item);
+    bySubject.set(item.subject, entry);
+  }
+  return [...bySubject].flatMap(([subject, { name, items }]) => {
+    const tone = newsTone(stories(items, name, Infinity), today);
+    return tone.good + tone.bad + tone.neither + tone.unread > 0 ? [{ instrumentId: Number(subject.slice(prefix.length)), label: seriesLabel(subject, name), tone }] : [];
+  });
+}
+
+export interface DayValue {
+  date: string;
+  value: number;
+}
+export interface MoodHistory {
+  india: DayValue[];
+  us: DayValue[];
+  /** Every mood index reading kept, oldest first: each night's, and the older ones its source names. */
+  mmi: DayValue[];
+}
+const MOOD_DAYS = 365;
+/** The oldest reading its source names is a year and a few days back. */
+const MMI_DAYS = 400;
+/** Both VIXes' daily closes over the past year, and the mood index as far as it is known. */
+export async function moodHistory(db: D1Database, today: string): Promise<MoodHistory> {
+  const closes = (series: string) => db.prepare("SELECT as_of AS date, close AS value FROM series_daily WHERE series = ? AND as_of >= ? ORDER BY as_of").bind(series, addDays(today, -MOOD_DAYS));
+  const [india, us, mmi] = await db.batch<DayValue>([
+    closes(VIX_SERIES),
+    closes(US_VIX_SERIES),
+    db.prepare("SELECT as_of AS date, value FROM market_daily WHERE metric = 'mmi' AND as_of >= ? ORDER BY as_of").bind(addDays(today, -MMI_DAYS)),
+  ]);
+  return { india: rowsOf(india), us: rowsOf(us), mmi: rowsOf(mmi) };
 }
 
 export interface FundCard {

@@ -24,6 +24,10 @@ export interface ListedTxn {
   countedMinor?: number;
 }
 
+/** Names that say how it was paid, for want of who. */
+const KINDS = new Set(Object.values(RAIL_WORDS));
+export const isKind = (name: string) => KINDS.has(name);
+
 /** Who a row paid or came from: the source's payee, else read off the bank text, else how it was paid. */
 export function payee(t: Pick<ListedTxn, "narration" | "merchant">): string {
   const rail = narrationRail(t.narration);

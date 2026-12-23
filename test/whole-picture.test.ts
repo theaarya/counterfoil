@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { seedSampleData } from "../scripts/sample-data";
-import { pickAlerts } from "../src/alerts/rules";
 import { insuranceView, overInsuredLimit, premiumPerYearMinor } from "../src/analysis/insurance";
 import { app } from "../src/app";
 import { mergeDues, taxDues, upcomingDues } from "../src/dashboard/attention";
@@ -169,26 +168,15 @@ describe("what a connector offers", () => {
   it("remembers its tools, and names one it added", async () => {
     const db = createTestDb();
     let names = ["networth_snapshot", "networth_holdings"];
-    const mcp = { toolNames: async () => names } as unknown as SourceClient;
+    const mcp = { tools: async () => names.map((name) => ({ name, needs: [], readOnly: null })) } as unknown as SourceClient;
     await recordTools(db, "indmoney", mcp, "2026-12-19");
     expect((await dataHealth(db)).newTools).toEqual([]);
     names = [...names, "us_orders", "bad name <b>"];
     await recordTools(db, "indmoney", mcp, "2026-12-25");
     await recordTools(db, "indmoney", mcp, "2026-12-26");
     expect((await dataHealth(db)).newTools).toEqual([{ source: "indmoney", name: "us_orders", since: "2026-12-25" }]);
-    await recordTools(db, "indmoney", { toolNames: async () => Promise.reject(new Error("down")) } as unknown as SourceClient, "2026-12-27");
+    await recordTools(db, "indmoney", { tools: async () => Promise.reject(new Error("down")) } as unknown as SourceClient, "2026-12-27");
     expect((await dataHealth(db)).newTools).toHaveLength(1);
-  });
-});
-
-describe("a night that fails", () => {
-  const base = { today: "2026-12-19", dues: [], words: [], moves: [], week: null, off: [], dueDays: 30, needs: null };
-  const broker = { source: "indmoney", label: "INDmoney", detail: "access expired: reconnect INDmoney under Data" };
-  it("says a sign-in ran out, once a week while it lasts", () => {
-    const { alerts } = pickAlerts({ ...base, failed: [broker, { source: "valuation", label: "Valuation", detail: null }], state: new Map() });
-    expect(alerts.map((a) => [a.message.title, a.message.url])).toEqual([["INDmoney needs signing in again", "/settings#connections"], ["Valuation could not be read last night", "/settings/data#src-valuation"]]);
-    expect(pickAlerts({ ...base, failed: [broker], state: new Map([["sent:failed:indmoney", "2026-12-15"]]) }).alerts).toEqual([]);
-    expect(pickAlerts({ ...base, failed: [broker], state: new Map([["sent:failed:indmoney", "2026-12-12"]]) }).alerts).toHaveLength(1);
   });
 });
 

@@ -127,7 +127,7 @@ export interface AdviceFacts {
   people: PersonFact[];
   /** INR savings balances in the view (rupees). */
   savings: number;
-  /** Average spending of the last full months (rupees), null without history. */
+  /** A usual month's living costs (rupees), null without history. */
   monthlySpend: number | null;
   /** Bills due within DUES_DAYS (rupees). */
   duesSoon: number;
@@ -372,6 +372,12 @@ export interface PeriodFacts {
   /** Market move of what was held then, and its value then (rupees). */
   marketMove: number;
   heldBefore: number;
+  /** Units that came or went, less the money for them: below zero while money is on its way, above it when units arrive that were paid for before. */
+  settling: number;
+  /** Lent, borrowed, paid back and refunded, in less out. */
+  loans: number;
+  /** To (−) or from (+) an own account that isn't here, such as the bank's sweep deposit. */
+  own: number;
   nifty: number | null;
   niftyBefore: number | null;
   moves: { name: string; move: number }[];
@@ -387,7 +393,10 @@ export interface Period {
   earned: number;
   spent: number;
   added: number;
-  /** What the lines above don't explain (refunds, gold at home, an account added); null without a change. */
+  settling: number;
+  loans: number;
+  own: number;
+  /** What the lines above don't explain (gold at home, deposit interest, old rows that came late, an account added); null without a change. */
   other: number | null;
   investments: number | null;
   nifty: number | null;
@@ -404,7 +413,10 @@ export function periodOf(w: PeriodFacts): Period {
     earned: w.earned,
     spent: w.spent,
     added: w.added,
-    other: change === null ? null : change - w.marketMove - w.earned + w.spent - w.added,
+    settling: w.settling,
+    loans: w.loans,
+    own: w.own,
+    other: change === null ? null : change - w.marketMove - w.earned + w.spent - w.added - w.settling - w.loans - w.own,
     investments: w.heldBefore > 0 ? w.marketMove / w.heldBefore : null,
     nifty: w.nifty !== null && w.niftyBefore ? w.nifty / w.niftyBefore - 1 : null,
     moves: [...w.moves].sort((a, b) => Math.abs(b.move) - Math.abs(a.move)).slice(0, 2),

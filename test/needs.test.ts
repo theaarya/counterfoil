@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { seedSampleData, seedSampleViews } from "../scripts/sample-data";
-import { checkHoldings, checksFor, type CheckInput } from "../src/analysis/checks";
-import { forPhone, type Need } from "../src/analysis/needs";
+import { checksFor, type CheckInput } from "../src/analysis/checks";
 import { oddPayments, regularBuys, type SeenPayment } from "../src/analysis/sips";
 import { signalWords } from "../src/dashboard/markets";
 import { closesOf, closesStatement, type SignalRow } from "../src/db/markets";
-import { nightNeeds } from "../src/db/needs";
-import { addDays, istDate } from "../src/lib/dates";
+import { addDays } from "../src/lib/dates";
 import { createTestDb } from "./helpers/d1";
 
 const TODAY = "2026-12-20";
@@ -47,10 +44,19 @@ describe("five checks on a holding", () => {
     expect(all.list.map((c) => c.mark)).toEqual([true, true, true, true, true]);
     expect([all.strong, all.good, all.of]).toEqual([true, 5, 5]);
     expect(checksFor(input({ signal: signal({ distEma200: 0.3 }) })).strong).toBe(false);
-    const bad = checksFor(input({ news: [{ title: "Fraud found", publishedAt: "2026-12-15T00:00:00Z", matters: 0.9 }] }));
+    const bad = checksFor(input({ news: [{ title: "Fraud found", publishedAt: "2026-12-15T00:00:00Z", matters: 0.9, tone: null }] }));
     expect([bad.strong, bad.list.at(-1)!.mark]).toEqual([false, false]);
+    // News read as good is shown and counts for it; anything else telling beside it is the one to look at.
+    const good = { title: "Profit doubles", publishedAt: "2026-12-16T00:00:00Z", matters: 0.9, tone: 0.9 };
+    expect(checksFor(input({ news: [good] })).list.at(-1)).toEqual({ label: "News", mark: true, says: "Profit doubles" });
+    expect(checksFor(input({ news: [good, { ...good, title: "Fraud found", tone: -0.9 }] })).list.at(-1)).toMatchObject({ mark: false, says: "Fraud found" });
+    // Bad news counts from where the week's count has it; an unread repeat of good news doesn't, a new unread story does.
+    expect(checksFor(input({ news: [{ ...good, title: "Recall widens", matters: 0.6, tone: -0.9 }] })).list.at(-1)).toMatchObject({ mark: false, says: "Recall widens" });
+    const unread = { ...good, publishedAt: "2026-12-17T00:00:00Z", tone: null };
+    expect(checksFor(input({ news: [{ ...unread, title: "Quarter's profit doubles" }, good] })).list.at(-1)).toMatchObject({ mark: true, says: "Profit doubles" });
+    expect(checksFor(input({ news: [{ ...unread, title: "Auditor resigns" }, good] })).list.at(-1)).toMatchObject({ mark: false, says: "Auditor resigns" });
     // Old news, and chatter, count for nothing.
-    expect(checksFor(input({ news: [{ title: "Old", publishedAt: "2026-11-01T00:00:00Z", matters: 0.9 }, { title: "Opinion", publishedAt: "2026-12-19T00:00:00Z", matters: 0.1 }] })).strong).toBe(true);
+    expect(checksFor(input({ news: [{ title: "Old", publishedAt: "2026-11-01T00:00:00Z", matters: 0.9, tone: null }, { title: "Opinion", publishedAt: "2026-12-19T00:00:00Z", matters: 0.1, tone: null }] })).strong).toBe(true);
   });
   it("reads a fund's plan off its name until its record is in", () => {
     const cost = (name: string) => checksFor(input({ holding: { kind: "mf", name, assetClass: "equity", fund: null } })).list[3]!;
@@ -63,34 +69,6 @@ describe("five checks on a holding", () => {
     const coin = checksFor(input({ holding: { kind: "crypto", name: "Sample Coin", assetClass: "crypto", fund: null }, signal: null, verdict: { word: "none", reason: "" }, index1y: null }));
     expect(coin.strong).toBe(false);
     expect(coin.list.filter((c) => c.mark === null).length).toBeGreaterThanOrEqual(3);
-  });
-});
-
-describe("what reaches the phone", () => {
-  const need = (key: string, over: Partial<Need> = {}): Need => ({ key, kind: "spend", group: "spending", act: true, title: key, why: "w", go: "g", href: "/", ...over });
-  const holdings = checkHoldings(
-    [{ instrumentId: 7, name: "Sample Fund", kind: "mf", assetClass: "equity", currency: "INR", value: 100_000, fund: { plan: "direct", category: "flexi cap", expenseRatio: 0.6, return1y: 0.2, index1y: 0.1, indexName: "Nifty 500", beatShare: 0.8, windows: 24 } }],
-    new Map([[7, { series: "ins:7", label: "X", asOf: TODAY, close: 100, sma50: 95, sma200: 90, ema200: 95, distEma200: 0.05, rsi14: 60, high52w: 102, low52w: 70, fromHigh: -0.02, ret1m: 0.01, ret3m: 0.05, ret6m: 0.08, ret1y: 0.2, trend: "above", rsiZone: "neutral", drawdownZone: "near_high", cross: null }]]),
-    [],
-    { india: 0.1, us: 0.1 },
-    TODAY,
-  );
-  it("is what is new and worth knowing, never a chore, a switched-off kind or a thing put away", () => {
-    const view = { items: [need("over:me:2026-12:food"), need("tags:2026-12"), need("pol:1"), need("news:ins:7:x")], fine: [], holdings };
-    const sent = forPhone(view, TODAY, [], new Set(["news:ins:7:x"]));
-    expect(sent.map((n) => n.key)).toEqual(["over:me:2026-12:food", expect.stringMatching(/^strong:7:/)]);
-    expect(sent[1]).toMatchObject({ title: "Sample Fund passes every check", why: expect.stringContaining("not a forecast") });
-    expect(forPhone(view, TODAY, ["strong"], new Set()).some((n) => n.key.startsWith("strong"))).toBe(false);
-  });
-
-  it("is worked out on Me's view by the nightly run", async () => {
-    const db = createTestDb();
-    const today = istDate(new Date());
-    await seedSampleData(db, today);
-    await seedSampleViews(db, today);
-    const needs = await nightNeeds(db, today);
-    for (const n of needs) expect(n.key).toMatch(/^(over|odd|rebate|gst|share|under|news|sip|idle|harvest|regular|steer|sellback|strong):/);
-    expect(new Set(needs.map((n) => n.key)).size).toBe(needs.length);
   });
 });
 

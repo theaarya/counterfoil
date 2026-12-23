@@ -23,6 +23,8 @@ const Signed: FC<{ rupees: number | null; cls?: string }> = ({ rupees, cls }) =>
     <span class={`fig ${cls ?? (rupees < 0 ? "loss" : "gain")}`}>{signedInr(paise(rupees))}</span>
   );
 
+/** Under a rupee, a line is only rounding. */
+const ROUNDING_PAISE = 100;
 /** Changes shown before the rest fold away. */
 const CHANGES_SHOWN = 4;
 
@@ -35,6 +37,7 @@ const ChangeRows: FC<{ changes: StateChange[] }> = ({ changes }) => (
             <span class="t">{c.name}</span>
             <span class="s wrap">{`${c.what === "Word" ? "Counterfoil's word" : "Trend"}: ${c.from} → ${c.to}`}</span>
           </span>
+          {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: a fix changes what a screen reader says. */}
           <span class={`r ${c.better ? "gain" : "loss"}`} aria-label={c.better ? "better" : "worse"}>
             {c.better ? "↑" : "↓"}
           </span>
@@ -44,7 +47,20 @@ const ChangeRows: FC<{ changes: StateChange[] }> = ({ changes }) => (
   </ol>
 );
 
-/** One period: net worth's change, then what it is made of, then what moved most. The four parts always add up to the change. */
+/** Only named when something of the kind happened, and never as a gain or a loss: the money is still theirs, or was never. */
+const MovedLine: FC<{ term: "settling" | "loansBack" | "ownElsewhere" | "otherChange"; rupees: number | null }> = ({ term, rupees }) =>
+  rupees === null || Math.abs(paise(rupees)) < ROUNDING_PAISE ? null : (
+    <>
+      <dt>
+        <Term k={term} />
+      </dt>
+      <dd>
+        <Signed rupees={rupees} cls="muted" />
+      </dd>
+    </>
+  );
+
+/** One period: net worth's change, then what it is made of, then what moved most. The lines always add up to the change. */
 const PeriodPanel: FC<{ period: Period; changes?: StateChange[] | null; notes?: string[] }> = ({ period: p, changes, notes = [] }) => (
   <div class="panel wk">
     <div class="wk-head">
@@ -82,16 +98,10 @@ const PeriodPanel: FC<{ period: Period; changes?: StateChange[] | null; notes?: 
           </dd>
         </>
       ) : null}
-      {p.other !== null && paise(p.other) !== 0 ? (
-        <>
-          <dt>
-            <Term k="otherChange" />
-          </dt>
-          <dd>
-            <Signed rupees={p.other} />
-          </dd>
-        </>
-      ) : null}
+      <MovedLine term="settling" rupees={p.settling} />
+      <MovedLine term="loansBack" rupees={p.loans} />
+      <MovedLine term="ownElsewhere" rupees={p.own} />
+      <MovedLine term="otherChange" rupees={p.other} />
     </dl>
     {p.investments !== null ? (
       <p class="wk-note">
@@ -146,9 +156,47 @@ export const ChangedSection: FC<{ night: Period; week: Period; changes: StateCha
   />
 );
 
+/** The target for each kind beside what it is now. `back`: the page it is on, to return to once saved. */
+export const MixForm: FC<{ mix: Mix; target: Mix | null; back?: "wealth" }> = ({ mix, target, back }) => {
+  const whole = (x: number) => Math.round(x * 100);
+  return (
+    <form method="post" action="/settings/target-mix" class="mixf">
+      {back ? <input type="hidden" name="back" value={back} /> : null}
+      <table class="data">
+        <thead>
+          <tr>
+            <th scope="col">Kind</th>
+            <th scope="col" class="num">Now</th>
+            <th scope="col" class="num">Your target %</th>
+            {target ? <th scope="col" class="num">Gap</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {(Object.keys(SLEEVES) as Sleeve[]).map((s) => {
+            const gap = target ? whole(mix[s]) - whole(target[s]) : 0;
+            return (
+              <tr>
+                <th scope="row">{SLEEVES[s]}</th>
+                <td class="num">{`${whole(mix[s])}%`}</td>
+                <td class="num">
+                  <input class="mixin" type="number" name={s} min="0" max="100" step="1" inputmode="numeric" value={target ? String(whole(target[s])) : ""} aria-label={`${SLEEVES[s]} target %`} />
+                </td>
+                {target ? <td class="num muted">{gap === 0 ? "on target" : `${Math.abs(gap)} ${gap > 0 ? "over" : "under"}`}</td> : null}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p class="note">Your call: the four parts add up to 100. New money then goes to the kind furthest below target; selling back is suggested only in April and only past 5 points. Crypto and cash stay outside the mix. All zero clears it.</p>
+      <div class="todo-act">
+        <button type="submit" class="btn">Save mix</button>
+      </div>
+    </form>
+  );
+};
+
 export const MixSection: FC<{ holdings: HoldingFact[]; target: Mix | null }> = ({ holdings, target }) => {
   const { mix, total } = currentMix(holdings);
-  const sleeves = Object.keys(SLEEVES) as Sleeve[];
   return (
     <Section id="mix" title="Target mix" meta={target ? "yours" : "not set"}>
       <div class="panel">
@@ -159,30 +207,7 @@ export const MixSection: FC<{ holdings: HoldingFact[]; target: Mix | null }> = (
           <Ico name="plus" />
           {target ? "Change the target" : "Set a target"}
         </summary>
-      <form method="post" action="/settings/target-mix" class="mixf">
-        <table class="data">
-          <thead>
-            <tr>
-              <th scope="col">Sleeve</th>
-              <th scope="col" class="num">Target %</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sleeves.map((s) => (
-              <tr>
-                <th scope="row">{SLEEVES[s]}</th>
-                <td class="num">
-                  <input class="mixin" type="number" name={s} min="0" max="100" step="1" inputmode="numeric" value={target ? String(Math.round(target[s] * 100)) : ""} aria-label={`${SLEEVES[s]} target %`} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p class="note">Your call: the four parts add up to 100. New money then goes to the sleeve furthest below target; selling back is suggested only in April and only past 5 points. Crypto and cash stay outside the mix. All zero clears it.</p>
-        <div class="todo-act">
-          <button class="btn">Save mix</button>
-        </div>
-      </form>
+        <MixForm mix={mix} target={target} />
       </details>
       <MixPast />
     </Section>

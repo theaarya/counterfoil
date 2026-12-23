@@ -7,6 +7,8 @@ import { compactInr, share } from "./format";
 
 /** Two sums closer than ₹100 are the same. */
 export const EVEN_PAISE = 100_00;
+/** What a month is held against, said where it is. */
+export const usualWords = (months: number) => (months > 1 ? `a usual month (the middle one of the last ${months})` : "the month before");
 
 /** The way on from a card, at the right of its title. */
 export const More: FC<{ href: string; children?: Child }> = ({ href, children }) => (

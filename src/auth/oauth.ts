@@ -1,3 +1,4 @@
+import { askGoogle, isPlaced } from "../ai/decide";
 import { app, mcpApi } from "../app";
 
 // /mcp for claude.ai and other MCP clients: OAuth 2.1 through workers-oauth-provider. A client registers
@@ -14,6 +15,7 @@ const PROVIDER_PATHS = /^\/(mcp|authorize|oauth|\.well-known)(\/|$)/;
  */
 export async function handleFetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  if (isPlaced(url)) return askGoogle(request, (input, init) => fetch(input, init));
   if (env.AUTH_MODE !== "access" || !PROVIDER_PATHS.test(url.pathname)) return app.fetch(request, env, ctx);
   const { providerFor } = await import("./provider");
   return providerFor(url.origin, app, mcpApi).fetch(request, env, ctx);

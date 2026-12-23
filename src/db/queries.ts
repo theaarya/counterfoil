@@ -323,6 +323,13 @@ const INVESTED_CATEGORIES = ["Investment", "Savings"];
 // Money going out that is a loan, not a spend: lending it, or paying back what was borrowed (an outgoing
 // "Return").
 const LOAN_OUT_CATEGORIES = ["Lent", "Return"];
+/** Every tag that says money was lent, borrowed or paid back. */
+export const LOAN_CATEGORIES = ["Lent", "Borrowed", "Return"];
+/**
+ * Rows whose payee is read off the bank text, not the source's name: there is none, or the text may say interest or a charge,
+ * which wins (payee() in dashboard/payee.ts decides; this only has to catch every row it could).
+ */
+export const TEXT_NAMES_SQL = "(t.merchant IS NULL OR t.narration LIKE '%INT%' OR t.narration LIKE '%CHARGE%' OR t.narration LIKE '%FEE%' OR t.narration LIKE '%GST%')";
 /** Money back from investments, however it is tagged: set against what was invested, so selling one to buy another is not new money. */
 export const INVESTMENT_BACK = [...INVESTED_CATEGORIES, "Redemption"];
 export type Flow = "transfer" | "returned" | "earned" | "spent" | "invested";
@@ -361,6 +368,8 @@ export interface TxnFilter {
   minAmountInrPaise?: number;
   maxAmountInrPaise?: number;
   search?: string;
+  /** Rows that may be this payee's, for payee() to tell apart; `byKind` when the name is how it was paid ("Cash withdrawal"). */
+  payee?: { name: string; byKind: boolean };
   includeTransfers?: boolean;
   limit?: number;
 }
@@ -388,6 +397,8 @@ export interface TxnRow {
 
 const DEFAULT_TXN_LIMIT = 100;
 const MAX_TXN_LIMIT = 500;
+/** One payee's rows come with others that are told apart after reading, so more are read. */
+const MAX_PAYEE_ROWS = 2000;
 
 export async function listTransactions(db: D1Database, f: TxnFilter = {}): Promise<TxnRow[]> {
   const where: string[] = [];
@@ -408,9 +419,15 @@ export async function listTransactions(db: D1Database, f: TxnFilter = {}): Promi
   if (f.minAmountInrPaise !== undefined) add("ABS(t.amount_minor) >= ?", f.minAmountInrPaise);
   if (f.maxAmountInrPaise !== undefined) add("ABS(t.amount_minor) <= ?", f.maxAmountInrPaise);
   if (f.search) add("t.narration LIKE ? ESCAPE '\\'", `%${f.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  if (f.payee) {
+    // The source's name as kept, spaces tidied; else the name's first word has to be in the bank text.
+    const named = "REPLACE(REPLACE(t.merchant, '  ', ' '), '  ', ' ') = ? COLLATE NOCASE";
+    if (f.payee.byKind) add(`(${named} OR ${TEXT_NAMES_SQL})`, f.payee.name);
+    else add(`(${named} OR (t.merchant IS NULL AND instr(lower(t.narration), lower(?)) > 0))`, f.payee.name, f.payee.name.split(" ")[0]);
+  }
   if (f.flow) add(`${flowSql("?")} = ?`, person, person, f.flow);
   else if (!f.includeTransfers) add(`${flowSql("?")} <> 'transfer'`, person, person);
-  const limit = Math.min(f.limit ?? DEFAULT_TXN_LIMIT, MAX_TXN_LIMIT);
+  const limit = f.payee ? MAX_PAYEE_ROWS : Math.min(f.limit ?? DEFAULT_TXN_LIMIT, MAX_TXN_LIMIT);
   const { results } = await db
     .prepare(
       `SELECT t.id, t.txn_date AS txnDate, t.account_id AS accountId, a.label AS accountLabel, a.platform, t.amount_minor AS amountMinor, a.currency,
@@ -489,26 +506,37 @@ export async function spentByDay(db: D1Database, today: string, months: number, 
   return results;
 }
 
-/** Rows this many days older than the last valuation still count as new when they arrive: banks post late. */
+/** Rows older than this many days when they arrive are history arriving late (an account linked, an old statement), not the night's news. */
 const ARRIVAL_DAYS = 7;
-/** created_at is UTC; the family's day starts at +05:30. */
-const ARRIVED_ON_SQL = "date(t.created_at, '+330 minutes')";
+
+/** The nearest night read on or before a date, for one scope: what it was worth, and up to when bank rows were in it. */
+export const seenNightSql = (scope: string, date: string, column: "value_inr_paise" | "read_at" | "as_of") =>
+  `(SELECT ${column} FROM seen_nights WHERE scope_key = ${scope} AND as_of <= ${date} ORDER BY as_of DESC LIMIT 1)`;
 
 /**
- * Earned, spent and dividends over a period, for one person's accounts or all; minor units. Counted by the bank's
- * date (both ends in), or by when rows arrived: after the last valuation on or before `from`, up to `to`. A day is
- * counted by arrival, since a balance read this morning holds exactly the rows that came with it.
+ * What the bank rows that arrived between two nights did, for one person's accounts or all; minor units. Counted by when
+ * a row was saved, since a night's balance holds exactly the rows that had come by then. `invested`, `loans` and `own` are
+ * what came in less what went out: investing and its money back; loans, repayments and refunds; own accounts whose other
+ * side isn't here (a move between two that are here comes to nothing). Together the parts are what the rows did to the
+ * bank: where a spend counts as less than was paid, because of a refund or a split, the difference is among the refunds.
  */
-export function flowTotalsStatement(db: D1Database, from: string, to: string, personId: string | null, by: "date" | "arrival" = "date"): D1PreparedStatement {
-  const last = "(SELECT MAX(as_of) FROM net_worth_daily WHERE as_of <= ?1)";
-  const window = by === "date" ? "t.txn_date BETWEEN ?1 AND ?2" : `t.txn_date BETWEEN date(?1, '-${ARRIVAL_DAYS} days') AND ?2 AND ${ARRIVED_ON_SQL} > ${last} AND ${ARRIVED_ON_SQL} <= ?2`;
+export function arrivedStatement(db: D1Database, from: string, to: string, personId: string | null): D1PreparedStatement {
+  const back = sqlList(INVESTMENT_BACK);
   return db
     .prepare(
       `SELECT SUM(CASE WHEN flow = 'earned' THEN amount ELSE 0 END) AS earned, SUM(CASE WHEN flow = 'spent' THEN amount ELSE 0 END) AS spent,
-              SUM(CASE WHEN flow = 'earned' AND category COLLATE NOCASE = 'Dividends' THEN amount ELSE 0 END) AS dividends
-       FROM (SELECT ${flowSql("?3")} AS flow, TRIM(t.category) AS category, ABS(COALESCE(t.flow_minor, t.amount_minor)) * COALESCE(o.share, 1) AS amount
+              SUM(CASE WHEN flow = 'earned' AND category COLLATE NOCASE = 'Dividends' THEN amount ELSE 0 END) AS dividends,
+              SUM(CASE WHEN flow = 'invested' OR (flow = 'returned' AND category COLLATE NOCASE IN (${back})) THEN amount * sign ELSE 0 END) AS invested,
+              SUM(CASE WHEN flow = 'transfer' THEN CASE WHEN COALESCE(category, '') COLLATE NOCASE = 'Refund' THEN paid ELSE 0 END
+                       WHEN flow = 'returned' AND COALESCE(category, '') COLLATE NOCASE NOT IN (${back}) THEN paid
+                       WHEN flow = 'earned' THEN paid - amount WHEN flow = 'spent' THEN paid + amount ELSE paid - amount * sign END) AS loans,
+              SUM(CASE WHEN flow = 'transfer' AND COALESCE(category, '') COLLATE NOCASE <> 'Refund' THEN paid ELSE 0 END) AS own
+       FROM (SELECT ${flowSql("?3")} AS flow, TRIM(t.category) AS category, CASE WHEN t.amount_minor < 0 THEN -1 ELSE 1 END AS sign,
+                    t.amount_minor * COALESCE(o.share, 1) AS paid,
+                    ABS(COALESCE(t.flow_minor, t.amount_minor)) * COALESCE(o.share, 1) AS amount
              FROM bank_txns t LEFT JOIN account_owners o ON o.account_id = t.account_id AND o.person_id = ?3
-             WHERE ${window} AND (?3 IS NULL OR o.person_id IS NOT NULL))`,
+             WHERE t.txn_date BETWEEN date(?1, '-${ARRIVAL_DAYS} days') AND ?2 AND (?3 IS NULL OR o.person_id IS NOT NULL)
+               AND t.created_at > ${seenNightSql("COALESCE(?3, 'family')", "?1", "read_at")} AND t.created_at <= ${seenNightSql("COALESCE(?3, 'family')", "?2", "read_at")})`,
     )
     .bind(from, to, personId);
 }
@@ -574,7 +602,7 @@ export async function dataHealth(db: D1Database, known?: string | null): Promise
           .all<{ symbol: string; priceDate: string }>()
       : Promise.resolve({ results: [] as { symbol: string; priceDate: string }[] }),
     db
-      .prepare("SELECT substr(s.key, 7) AS source, t.key AS name, t.value AS since FROM settings s, json_each(s.value) t WHERE s.key IN ('tools_indmoney') AND t.value <> '' ORDER BY t.value DESC, t.key")
+      .prepare("SELECT substr(s.key, 7) AS source, t.key AS name, t.value AS since FROM settings s, json_each(s.value) t WHERE s.key GLOB 'tools_*' AND t.value <> '' ORDER BY t.value DESC, t.key")
       .all<{ source: string; name: string; since: string }>(),
   ]);
   return {
@@ -768,27 +796,6 @@ export async function accountDetail(db: D1Database, accountId: string, today: st
     txns: rows.reverse().map(({ id, txnDate, amountMinor, narration, merchant, note, category, flow }) => ({ id, txnDate, amountMinor, narration, merchant, note, category, flow })),
     months: [...months.values()].reverse(),
   };
-}
-
-export interface InvoiceRow {
-  invoiceNo: string;
-  invoiceDate: string;
-  personId: string;
-  amountMinor: number;
-  currency: string;
-  receivedInrPaise: number | null;
-  receivedOn: string | null;
-}
-
-export async function listInvoices(db: D1Database, limit = 24): Promise<InvoiceRow[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT invoice_no AS invoiceNo, invoice_date AS invoiceDate, person_id AS personId, amount_minor AS amountMinor, currency,
-              received_inr_paise AS receivedInrPaise, received_on AS receivedOn FROM invoices ORDER BY invoice_date DESC LIMIT ?`,
-    )
-    .bind(limit)
-    .all<InvoiceRow>();
-  return results;
 }
 
 /** Latest derived gold rate (INR per gram of pure gold) on or before a date. */

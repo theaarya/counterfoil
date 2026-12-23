@@ -29,6 +29,10 @@ export interface AccountSpec {
   ownersIfNew?: boolean;
 }
 
+/** What kind of file an import was. `imports.kind` keeps its first words for the ones it knew. */
+export type FileFormat = "zerodha_tradebook" | "sbi_xlsx" | "dcb_pdf" | "statement" | "trades" | "holdings" | "cas";
+const KINDS_KNOWN: readonly string[] = ["zerodha_tradebook", "sbi_xlsx", "dcb_pdf"];
+
 export interface ImportSummary {
   importId: number;
   parsed: number;
@@ -90,16 +94,16 @@ export function accountStatements(db: D1Database, spec: AccountSpec): D1Prepared
   ];
 }
 
-async function recordImport(
+export async function recordImport(
   db: D1Database,
-  fields: { kind: string; accountId: string; fileSha256: string | null; periodFrom: string | null; periodTo: string | null; parsed: number },
+  fields: { format: FileFormat; accountId: string | null; fileSha256: string | null; periodFrom: string | null; periodTo: string | null; parsed: number },
 ): Promise<number> {
   const row = await db
     .prepare(
-      `INSERT INTO imports (kind, account_id, file_sha256, period_from, period_to, rows_parsed, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'failed') RETURNING id`,
+      `INSERT INTO imports (kind, format, account_id, file_sha256, period_from, period_to, rows_parsed, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'failed') RETURNING id`,
     )
-    .bind(fields.kind, fields.accountId, fields.fileSha256, fields.periodFrom, fields.periodTo, fields.parsed)
+    .bind(KINDS_KNOWN.includes(fields.format) ? fields.format : "manual", fields.format, fields.accountId, fields.fileSha256, fields.periodFrom, fields.periodTo, fields.parsed)
     .first<{ id: number }>();
   if (!row) throw new Error("imports insert returned no id");
   return row.id;
@@ -122,11 +126,11 @@ function importDoneStatement(db: D1Database, importId: number, rowsTable: "bank_
 
 export async function importBankStatement(
   db: D1Database,
-  params: { accountId: string; kind: "sbi_xlsx" | "dcb_pdf"; statement: BankStatement; fileSha256: string | null },
+  params: { accountId: string; kind: Extract<FileFormat, "sbi_xlsx" | "dcb_pdf" | "statement">; statement: BankStatement; fileSha256: string | null },
 ): Promise<ImportSummary> {
   const { accountId, kind, statement, fileSha256 } = params;
   const importId = await recordImport(db, {
-    kind,
+    format: kind,
     accountId,
     fileSha256,
     periodFrom: statement.periodFrom,
@@ -189,21 +193,21 @@ async function ensureTradebookInstruments(db: D1Database, trades: ZerodhaTrade[]
 
 export async function importTradebook(
   db: D1Database,
-  params: { accountId: string; trades: ZerodhaTrade[]; fileSha256: string | null },
+  params: { accountId: string; trades: ZerodhaTrade[]; fileSha256: string | null; format?: Extract<FileFormat, "zerodha_tradebook" | "trades" | "cas"> },
 ): Promise<ImportSummary> {
-  const { accountId, trades, fileSha256 } = params;
+  const { accountId, trades, fileSha256, format = "zerodha_tradebook" } = params;
   const dates = trades.map((t) => t.tradeDate).sort();
   const periodFrom = dates[0] ?? null;
   const periodTo = dates.at(-1) ?? null;
-  const importId = await recordImport(db, { kind: "zerodha_tradebook", accountId, fileSha256, periodFrom, periodTo, parsed: trades.length });
+  const importId = await recordImport(db, { format, accountId, fileSha256, periodFrom, periodTo, parsed: trades.length });
   const instrumentIds = await ensureTradebookInstruments(db, trades);
   const rowInserts = trades.map((t) =>
     db
       .prepare(
         `INSERT INTO inv_txns (account_id, instrument_id, trade_date, executed_at, kind, quantity, price, amount_minor, currency, source, source_ref, dedupe_key, import_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'INR', 'zerodha_tradebook', ?, ?, ?) ON CONFLICT (account_id, dedupe_key) DO NOTHING`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?) ON CONFLICT (account_id, dedupe_key) DO NOTHING`,
       )
-      .bind(accountId, instrumentIds.get(t.isin) ?? null, t.tradeDate, t.executedAt, t.side, t.quantity, t.price, t.amountMinor, t.tradeId, t.dedupeKey, importId),
+      .bind(accountId, instrumentIds.get(t.isin) ?? null, t.tradeDate, t.executedAt, t.side, t.quantity, t.price, t.amountMinor, format, t.tradeId, t.dedupeKey, importId),
   );
   const results = await db.batch([...rowInserts, importDoneStatement(db, importId, "inv_txns", [])]);
   const inserted = changesOf(results.slice(0, rowInserts.length));

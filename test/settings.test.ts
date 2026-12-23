@@ -75,7 +75,7 @@ describe("Needs you", () => {
       expect(went.status).toBe(303);
       const after = await (await get(`/?person=all&card=${action}&id=${encodeURIComponent(id)}`)).text();
       // Only the ways back still name it: the notice, and the list of what was put away.
-      const forms = (after.match(/<form[^]*?<\/form>/g) ?? []).filter((f) => f.includes(`value="${id}"`));
+      const forms = (after.match(/<form[\s\S]*?<\/form>/g) ?? []).filter((f) => f.includes(`value="${id}"`));
       expect(forms.length).toBeGreaterThan(0);
       for (const f of forms) expect(f).toContain('value="undo"');
       await post("/cards", { id, action: "undo", back: "/" });

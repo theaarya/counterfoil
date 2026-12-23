@@ -4,13 +4,14 @@ import type { CheckedHolding } from "../analysis/checks";
 import type { MoneyView } from "../analysis/money";
 import type { Group, Need } from "../analysis/needs";
 import { plainName } from "../ai/questions";
-import { MAIN_INDEX, type StoredPeriod } from "../db/periods";
+import type { StoredPeriod } from "../db/periods";
 import type { AccountView, NetWorthSnapshot } from "../db/queries";
 import { addDays, addMonths } from "../lib/dates";
 import { Ico, LineChart, PaceChart, type LinePoint } from "./charts";
-import { changeTone, compactInr, dayMonth, inr, longDate, signedInr } from "./format";
+import { changeTone, compactInr, dayMonth, inr, signedInr } from "./format";
 import { AccountRows, classColour, classHref, Figs, RANGES, Section, Split, WhoHoldsWhat, type Person, type Range } from "./pages";
-import { colourAt, Dots, EVEN_PAISE, More, SplitBar } from "./parts";
+import { SameMoney } from "./portfolio";
+import { colourAt, Dots, EVEN_PAISE, More, SplitBar, usualWords } from "./parts";
 
 // Home: how much there is, what the month costs, everything that needs a look, how the investments do, and where it all sits.
 
@@ -76,10 +77,10 @@ const SpentCard: FC<{ money: MoneyView; pace: Pace; today: string }> = ({ money,
       {gap !== null && usual !== null && usual > 0 ? (
         <p class="muted sm">
           {Math.abs(gap) < EVEN_PAISE ? (
-            "As much as by this day in a usual month"
+            `As much as by ${dayMonth(today)} in ${usualWords(money.usualMonths)}`
           ) : (
             <>
-              <span class="fig">{inr(Math.abs(gap))}</span> {gap < 0 ? "less" : "more"} than by this day in a usual month
+              <span class="fig">{inr(Math.abs(gap))}</span> {gap < 0 ? "less" : "more"} than by {dayMonth(today)} in {usualWords(money.usualMonths)}
             </>
           )}
         </p>
@@ -138,7 +139,7 @@ const NeedItem: FC<{ need: Need }> = ({ need: n }) => (
       <form method="post" action="/cards">
         <input type="hidden" name="id" value={n.key} />
         {actionsFor(n).map(([action, label]) => (
-          <button name="action" value={action}>
+          <button type="submit" name="action" value={action}>
             {label}
           </button>
         ))}
@@ -174,7 +175,7 @@ export const NeedsBoard: FC<{ open: readonly Need[]; aside: readonly Need[]; fin
         {saidId ? (
           <>
             <input type="hidden" name="id" value={saidId} />
-            <button class="ghost" name="action" value="undo">
+            <button type="submit" class="ghost" name="action" value="undo">
               Undo
             </button>
           </>
@@ -250,7 +251,7 @@ export const NeedsBoard: FC<{ open: readonly Need[]; aside: readonly Need[]; fin
                 </span>
                 <form method="post" action="/cards">
                   <input type="hidden" name="id" value={n.key} />
-                  <button class="link" name="action" value="undo">
+                  <button type="submit" class="link" name="action" value="undo">
                     Bring back
                   </button>
                 </form>
@@ -262,31 +263,6 @@ export const NeedsBoard: FC<{ open: readonly Need[]; aside: readonly Need[]; fin
     </div>
   </Section>
 );
-
-/** The same money, put in and taken out on the same days, in an index fund: the one yardstick. */
-export const AgainstIndex: FC<{ result: StoredPeriod | undefined; children?: Child }> = ({ result, children }) => {
-  const same = result?.index[MAIN_INDEX];
-  if (!result || !same) return <p class="empty">Worked out in the next nightly run (8 am).</p>;
-  const ahead = result.endPaise - same.endPaise;
-  const path = result.path ?? [];
-  return (
-    <>
-      <p class="mid">
-        {inr(Math.abs(ahead))} <small>{ahead < 0 ? "behind" : "ahead"}</small>
-      </p>
-      <p class="muted sm">
-        The same money in a {MAIN_INDEX} fund since {longDate(result.from)} would be <span class="fig">{inr(same.endPaise)}</span>. You have <span class="fig">{inr(result.endPaise)}</span>.
-        {result.leftOut.length > 0 ? ` ${result.leftOut.length} holding${result.leftOut.length === 1 ? "" : "s"} without buy dates left out of both.` : ""}
-      </p>
-      {children}
-      {path.length > 2 ? (
-        <div class="chart">
-          <LineChart points={path.map((p) => ({ date: p.date, valueInrPaise: p.paise }))} name="You" compare={{ label: `Same money in ${MAIN_INDEX}`, values: path.map((p) => p.indexPaise) }} label={`Your investments beside the same money in a ${MAIN_INDEX} fund`} />
-        </div>
-      ) : null}
-    </>
-  );
-};
 
 const STRONG_SHOWN = 4;
 const StrongCard: FC<{ holdings: readonly CheckedHolding[] }> = ({ holdings }) => {
@@ -436,19 +412,21 @@ export const HomePage: FC<{
   today: string;
   needs: Child;
   versus: StoredPeriod | undefined;
+  /** The fund drawn beside the investments. */
+  vs: string;
   /** Null when Settings turned "passes every check" off. */
   holdings: readonly CheckedHolding[] | null;
   checks: readonly Check[];
   changed: Child;
   where: Parameters<typeof WhereItIs>[0];
-}> = ({ worth, money, pace, today, needs, versus, holdings, checks, changed, where }) => (
+}> = ({ worth, money, pace, today, needs, versus, vs, holdings, checks, changed, where }) => (
   <div class="page full">
     <div class="grid12">
       {worth}
       <SpentCard money={money} pace={pace} today={today} />
       {needs}
       <Section title="Investments against the index" meta={<More href="/wealth">Wealth</More>} cls={holdings ? "c7" : "c12"}>
-        <AgainstIndex result={versus} />
+        <SameMoney result={versus} chosen={vs} />
       </Section>
       {holdings ? <StrongCard holdings={holdings} /> : null}
       <HealthTiles checks={checks} />

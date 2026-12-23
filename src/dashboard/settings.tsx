@@ -9,7 +9,6 @@ import { StatusIcon, type Level } from "./charts";
 import { dayMonth } from "./format";
 import { EVERYONE } from "./frame";
 import { LogoutLink, type Look } from "./layout";
-import { PUSH_SCRIPT } from "./pages";
 import { More } from "./parts";
 
 // Settings, behind the picture: how Counterfoil looks on this device, what it is connected to, how fresh its figures are, and
@@ -34,7 +33,7 @@ const Choice: FC<{ name: string; label: string; says: string; options: readonly 
 
 const NoScriptSave: FC = () => (
   <noscript>
-    <button class="btn">Save</button>
+    <button type="submit" class="btn">Save</button>
   </noscript>
 );
 
@@ -57,13 +56,11 @@ export const SettingsPage: FC<{
   view: ConnectionsView;
   health: DataHealth;
   prefs: Prefs;
-  pushKey: string | null;
-  devices: number;
   compare: number;
   today: string;
   environment: string;
   said?: { ok: boolean; text: string };
-}> = ({ look, family, view, health, prefs, pushKey, devices, compare, today, environment, said }) => {
+}> = ({ look, family, view, health, prefs, compare, today, environment, said }) => {
   const fine = health.sources.filter((s) => s.status === "ok").length;
   const wrong = health.sources.filter((s) => s.status === "failing" || s.status === "partial").length;
   const old = health.statementAccounts.filter((a) => a.lastTxnDate === null || daysBetween(a.lastTxnDate, today) > STATEMENT_STALE_DAYS);
@@ -93,17 +90,18 @@ export const SettingsPage: FC<{
               <span class="muted sm">nothing here can move money</span>
             </header>
             <ul>
-              {view.connections.map(({ source, connectedAt }) => {
+              <Link title="Add your money" level="info" says="Banks, brokers, mutual funds: sign in, add a file, or forward statements by email" go={<More href="/settings/connect">Open</More>} />
+              {view.connections.filter((x) => x.connectedAt || x.ended).map(({ source, connectedAt }) => {
                 const run = view.runs.find((r) => r.source === source);
-                const bad = !connectedAt || run?.status === "failing";
+                const bad = !connectedAt || run?.status === "failing" || run?.status === "skipped";
                 return (
                   <Link
                     title={SOURCES[source].label}
                     level={bad ? "crit" : run && run.status !== "ok" ? "warn" : "ok"}
-                    says={!connectedAt ? "Not connected: its figures stay as they were" : run ? `Read ${dayMonth(run.runDate)}${run.status === "ok" ? "" : `, ${run.status}${run.detail ? `: ${run.detail}` : ""}`}` : "Connected, read in the next nightly run"}
+                    says={!connectedAt ? "Not connected: its figures stay as they were" : run ? `Read ${dayMonth(run.runDate)}${run.status === "ok" ? "" : `: ${run.detail ?? run.status}`}` : "Connected, read in the next nightly run"}
                     go={
                       <form method="post" action={`/connections/${source}/connect`}>
-                        <button class={bad ? "btn" : "ghost"}>{connectedAt ? "Sign in again" : "Connect"}</button>
+                        <button type="submit" class={bad ? "btn" : "ghost"}>{connectedAt ? "Sign in again" : "Connect"}</button>
                       </form>
                     }
                   />
@@ -113,8 +111,8 @@ export const SettingsPage: FC<{
                 id="statements"
                 title="Bank statements"
                 level={old.length > 0 ? "warn" : "ok"}
-                says={health.statementAccounts.length === 0 ? "No account is read from statements" : old.length > 0 ? `${old.map((a) => a.label).join(", ")}: needs a newer file` : "All recent"}
-                go={<More href="/settings/data#statements">Open</More>}
+                says={health.statementAccounts.length === 0 ? "None added yet" : old.length > 0 ? `${old.map((a) => a.label).join(", ")}: needs a newer file` : "All recent"}
+                go={<More href={old.length > 0 ? "/settings/connect" : "/settings/data#statements"}>{old.length > 0 ? "Add" : "Open"}</More>}
               />
               <Link title="Claude" level="info" says="Ask the Claude app about your figures: it reads them through Counterfoil's own connection" go={<span class="muted sm">read only</span>} />
             </ul>
@@ -140,28 +138,8 @@ export const SettingsPage: FC<{
           <section class="sec" id="alerts">
             <header>
               <h2>Tell me when</h2>
-              <span class="muted sm">on Home and the phone</span>
+              <span class="muted sm">on Home</span>
             </header>
-            <div class="srow" id="push">
-              {pushKey === null ? (
-                <span>
-                  This device
-                  <small>Phone notifications aren't set up: run npm run push:keys once</small>
-                </span>
-              ) : (
-                <div class="pushbox" id="pushbox" data-key={pushKey}>
-                  <span>
-                    <span data-status>Checking this device…</span>
-                    <small>{devices > 0 ? `${devices} ${devices === 1 ? "device gets" : "devices get"} them` : "No device gets them yet"}</small>
-                  </span>
-                  <span class="acts">
-                    <button type="button" class="ghost" data-test hidden>Send a test</button>
-                    <button type="button" class="ghost" data-off hidden>Turn off</button>
-                    <button type="button" class="btn" data-on hidden>Turn on</button>
-                  </span>
-                </div>
-              )}
-            </div>
             <form method="post" action="/settings/kinds" data-save>
               {(Object.keys(KINDS) as Kind[]).map((k) => (
                 <label class="srow">
@@ -169,6 +147,7 @@ export const SettingsPage: FC<{
                     {KINDS[k].label}
                     <small>{KINDS[k].says(prefs.limits)}</small>
                   </span>
+                  {/* biome-ignore lint/a11y/useAriaPropsForRole: a checkbox's own checked state is read out as the switch's. */}
                   <input class="sw1" type="checkbox" role="switch" name="on" value={k} checked={!prefs.off.includes(k)} />
                 </label>
               ))}
@@ -179,7 +158,7 @@ export const SettingsPage: FC<{
           <section class="sec" id="limits">
             <header>
               <h2>Your limits</h2>
-              <span class="muted sm">used by the alerts</span>
+              <span class="muted sm">used on Home</span>
             </header>
             <form method="post" action="/settings/limits">
               {(Object.keys(LIMITS) as (keyof typeof LIMITS)[]).map((k) => (
@@ -192,14 +171,13 @@ export const SettingsPage: FC<{
                 </label>
               ))}
               <p>
-                <button class="btn">Save limits</button>
+                <button type="submit" class="btn">Save limits</button>
               </p>
             </form>
           </section>
         </div>
       </div>
       {environment === "prod" ? <LogoutLink /> : null}
-      {pushKey === null ? null : <script dangerouslySetInnerHTML={{ __html: PUSH_SCRIPT }} />}
     </div>
   );
 };

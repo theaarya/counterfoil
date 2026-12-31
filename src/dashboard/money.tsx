@@ -244,15 +244,23 @@ const MonthPick: FC<{ path: string; months: string[]; month: string; swap?: stri
     </nav>
   ) : null;
 
+/** What the payments list shows besides spending: what came in, or every row of the month, own transfers too. */
+export type Listing = "in" | "all";
+
 /** Everything that changes with the month or the category: swapped as one part, so the list and the bars always agree. */
-export const SpendingBody: FC<{ view: MoneyView; flow: MoneyFlow; pace: Pace; month: string; months: string[]; today: string; rows: TxnRow[]; category?: string; day?: number; all: boolean }> = ({ view, flow, pace, month, months, today, rows, category, day, all }) => {
+export const SpendingBody: FC<{ view: MoneyView; flow: MoneyFlow; pace: Pace; month: string; months: string[]; today: string; rows: TxnRow[]; listing?: { of: Listing; rows: TxnRow[] }; category?: string; day?: number; all: boolean }> = ({ view, flow, pace, month, months, today, rows, listing, category, day, all }) => {
   const now = month === today.slice(0, 7);
-  const listed = category ? rows.filter((t) => t.countedAs === category) : day ? rows.filter((t) => t.txnDate === dayIso(month, day)) : rows;
+  const listed = listing ? listing.rows : category ? rows.filter((t) => t.countedAs === category) : day ? rows.filter((t) => t.txnDate === dayIso(month, day)) : rows;
   const { usual, usualByToday } = view;
   const gap = now && usualByToday && usualByToday.spent > 0 ? view.now.spent - usualByToday.spent : null;
   const sameDay = category === UNTAGGED ? rows.reduce((days, t) => days.set(t.txnDate, [...(days.get(t.txnDate) ?? []), t]), new Map<string, TxnRow[]>()) : undefined;
   const chip = (label: Child, on: boolean, to?: string) => (
     <a class="fchip" href={to ? paymentsHref(month, to).replace("#payments", "") : `/cash?month=${month}`} data-swap="spending" aria-current={on ? "true" : undefined}>
+      {label}
+    </a>
+  );
+  const listChip = (label: string, of: Listing) => (
+    <a class="fchip" href={`/cash?month=${month}&list=${of}`} data-swap="spending" aria-current={listing?.of === of ? "true" : undefined}>
       {label}
     </a>
   );
@@ -299,17 +307,19 @@ export const SpendingBody: FC<{ view: MoneyView; flow: MoneyFlow; pace: Pace; mo
               </p>
             ) : null}
           </Section>
-          <Section id="payments" title="Payments" meta={<>{listed.length} · <span class="fig">{inr(listed.reduce((s, t) => s + t.countedMinor, 0))}</span></>}>
+          <Section id="payments" title="Payments" meta={listing ? String(listed.length) : <>{listed.length} · <span class="fig">{inr(listed.reduce((s, t) => s + t.countedMinor, 0))}</span></>}>
             <div class="fchips">
-              {chip("All", !category && !day)}
+              {chip("Spent", !category && !day && !listing)}
+              {listChip("Money in", "in")}
+              {listChip("Everything", "all")}
               {view.untagged > 0 || category === UNTAGGED ? chip(`Untagged ${view.untagged}`, category === UNTAGGED, UNTAGGED) : null}
               {category && category !== UNTAGGED ? chip(categoryLabel(category), true, category) : null}
               {day ? <span class="fchip" aria-current="true">{dayMonth(dayIso(month, day))}</span> : null}
             </div>
             <div class="panel">
-              <TxnList rows={all ? listed : listed.slice(0, ROWS_SHOWN)} today={today} payees sameDay={sameDay} empty={category === UNTAGGED ? "All tagged. Nothing left here." : "No payments."} />
+              <TxnList rows={all ? listed : listed.slice(0, ROWS_SHOWN)} today={today} payees sameDay={sameDay} empty={category === UNTAGGED ? "All tagged. Nothing left here." : listing?.of === "in" ? "Nothing came in." : "No payments."} />
               {!all && listed.length > ROWS_SHOWN ? (
-                <a class="more-link" href={`/cash?month=${month}${category ? `&category=${encodeURIComponent(category)}` : day ? `&day=${day}` : ""}&show=all`} data-swap="spending" data-at="payments">
+                <a class="more-link" href={`/cash?month=${month}${listing ? `&list=${listing.of}` : category ? `&category=${encodeURIComponent(category)}` : day ? `&day=${day}` : ""}&show=all`} data-swap="spending" data-at="payments">
                   Show all {listed.length}
                   <Ico name="down" cls="sm" />
                 </a>

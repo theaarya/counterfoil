@@ -70,7 +70,7 @@ import { front, lookOf, nameFor, opensOnFamily, personChoice, saveLook, saveNeed
 import { HomePage, NeedsBoard, WorthCard } from "./home";
 import { AskMore } from "./layout";
 import { DirectionPage, FlowsMarketPage, MarketNewsPage, MarketsPage, MoodPage, SignalsPage, ValuePage } from "./markets";
-import { BankSection, FlowsPage, MonthsPage, PayeePage, PayeesList, PayeesPage, PeoplePage, SpendingBody, SpendingPage, TagPage } from "./money";
+import { BankSection, FlowsPage, MonthsPage, PayeePage, PayeesList, PayeesPage, PeoplePage, SpendingBody, SpendingPage, TagPage, type Listing } from "./money";
 import { AccountPage, AddForm, AddSection, DueSections, Flash, HealthPage, HoldingPage, OtherAssets, parseRange, PoliciesSection, positions, RANGES, returnLabel, returnsScope, Section, type Position } from "./pages";
 import { isKind, payee } from "./payee";
 import { TagData } from "./payments";
@@ -654,20 +654,23 @@ dashboard.get("/cash", async (c) => {
   const raw = c.req.query("category")?.trim();
   const category = raw && raw.length <= MAX_CATEGORY_LENGTH ? raw : undefined;
   const month = monthOf(c, today);
+  const list = c.req.query("list");
+  const of: Listing | undefined = !category && (list === "in" || list === "all") ? list : undefined;
   // One day of it; a category asked for as well comes first, and a day the month hasn't had is no day.
   const asked = c.req.query("day") ?? "";
-  const day = !category && /^\d{1,2}$/.test(asked) && isCalendarDate(`${month}-${asked.padStart(2, "0")}`) && `${month}-${asked.padStart(2, "0")}` <= today ? Number(asked) : undefined;
+  const day = !category && !of && /^\d{1,2}$/.test(asked) && isCalendarDate(`${month}-${asked.padStart(2, "0")}`) && `${month}-${asked.padStart(2, "0")}` <= today ? Number(asked) : undefined;
   // The month shown and the ones its usual month is made of, however far back it is.
   const ago = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - Number(month.slice(0, 4)) * 12 - Number(month.slice(5, 7));
   const read = Math.max(FLOW_MONTHS, ago + 1) + USUAL_MONTHS;
-  const [flows, days, rows] = await Promise.all([
+  const [flows, days, rows, others] = await Promise.all([
     flowsByMonth(db, today, read, personId ?? undefined),
     spentByDay(db, today, read, personId ?? undefined),
     listTransactions(db, { flow: "spent", month, personId: personId ?? undefined, limit: MONTH_TXNS }),
+    of ? listTransactions(db, { month, direction: of === "in" ? "credit" : undefined, includeTransfers: true, personId: personId ?? undefined, limit: MONTH_TXNS }) : null,
   ]);
   const first = addMonths(`${today.slice(0, 7)}-01`, 1 - FLOW_MONTHS).slice(0, 7);
   const months = [...new Set([today.slice(0, 7), month, ...flows.filter((f) => f.flow === "spent" && f.month >= first).map((f) => f.month)])].sort().reverse();
-  const props = { view: moneyView(flows, today, USUAL_MONTHS, month), flow: moneyFlow(flows, month), pace: paceOf(days, month, today, fullMonths(flows, month, USUAL_MONTHS)), month, months, today, rows, category, day, all: c.req.query("show") === "all" };
+  const props = { view: moneyView(flows, today, USUAL_MONTHS, month), flow: moneyFlow(flows, month), pace: paceOf(days, month, today, fullMonths(flows, month, USUAL_MONTHS)), month, months, today, rows, listing: of && others ? { of, rows: others } : undefined, category, day, all: c.req.query("show") === "all" };
   if (c.req.query("part") === "spending") return c.html(<SpendingBody {...props} />);
   return show(c, "/cash", <SpendingPage {...props} />, { sub: rows[0] ? `Latest payment ${dayMonth(rows[0].txnDate)}` : null, tags: <TagData /> });
 });

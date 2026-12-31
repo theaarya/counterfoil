@@ -16,7 +16,7 @@ Every person, account and amount in the screenshots is made up. Nothing here is 
 | Question | Where | What it shows |
 |---|---|---|
 | How much do we have, and what needs me today? | **Home** | Net worth for one person or the family, then a short list: idle cash, bills, renewals, tax lines, anything that stopped updating |
-| Where does the money go? | **Spending** | This month against a usual one, every payment with its tag, and what is left over |
+| Where does the money go? | **Spending** | This month against a usual one, what was spent, what came in, every payment with its tag, and what is left over |
 | Are my investments worth it? | **Wealth** | Your return beside the same money, on the same days, in a Nifty 50 fund. Five plain checks on each holding |
 | What is the market doing? | **Markets** | Trend, mood, price against earnings, who is buying, and interest rates, one line each |
 | How much tax will we owe? | **Tax** | Each person under both regimes, what is due and when, tax free gains left, and a sheet to print for your CA |
@@ -72,7 +72,7 @@ Your data goes into a separate local database and never mixes with the sample. *
 | Shares, ETFs and demat funds at any broker | The eCAS PDF that NSDL or CDSL emails each month | What you hold |
 | Zerodha, Groww, Upstox, Fyers, Tickertape | Sign in on their own site | Holdings, read again every night |
 | Angel One, Dhan, ICICI Direct, HDFC Securities, Kotak, Motilal Oswal, Sharekhan, 5paisa and others | The eCAS, or the broker's holdings file | What you hold |
-| US shares | Sign in to INDmoney, or a holdings file from Vested or another app | What you hold, in dollars |
+| US shares | A holdings file from Vested or another app, or sign in to INDmoney from your own computer (⚠ on your own domain it may refuse, see [Connections](#connections)) | What you hold, in dollars |
 | Any bank | The account statement as CSV, Excel or PDF. If it doesn't name the account, type the last 4 digits after the bank | Payments, and the balance where the file shows one |
 | Deposits, gold, cash, EPF, property, loans, insurance | Typed in under **Wealth** | Value by the rate you enter |
 
@@ -90,8 +90,9 @@ For many files at once, `npm run import` reads folders. Copy `imports.example.js
 
 ## Connections
 
-- **Sign-ins** use each company's official MCP server: [INDmoney](https://www.indmoney.com/mcp), Zerodha, Groww, Upstox, Fyers and Tickertape. Counterfoil calls only tools that read holdings. Some end the sign-in after a day (Fyers) or up to a week (Zerodha); what you hold then stays as last read until you sign in again. Check each one's terms: INDmoney's [allow](https://www.indmoney.com/terms-of-services) personal, non commercial use.
+- **Sign-ins** use each company's official MCP server: [INDmoney](https://www.indmoney.com/mcp), Zerodha, Groww, Upstox, Fyers and Tickertape. Counterfoil calls only tools that read holdings. Some end the sign-in after a day (Fyers) or up to a week (Zerodha); what you hold then stays as last read until you sign in again. If a new sign-in fails, the one you had stays in use for as long as the company accepts it. Check each one's terms: INDmoney's [allow](https://www.indmoney.com/terms-of-services) personal, non commercial use.
 - ⚠ **Not yet tried with real accounts:** the Zerodha, Groww, Upstox, Fyers and Tickertape sign-ins. A broker may also refuse an address it doesn't know. The files work either way. If one fails, please open an issue with the message shown, and no account details.
+- ⚠ **INDmoney may refuse your own domain.** On 28 December 2026 its registration turned one away with "Unapproved redirect URI", and accepted a `localhost` address. A whole sign-in from `localhost` hasn't been tried since. If it refuses yours, use a holdings file for US shares, or ask INDmoney to approve your address; index returns and analyst views, which only INDmoney gives, stay empty.
 - **Banks** have no sign-in. In India live bank data goes through account aggregators, which serve registered companies only. Use statements, or have them emailed to you.
 - **Another broker with an MCP server** is an entry in [`src/sources/connection.ts`](src/sources/connection.ts), if its server registers apps by itself.
 

@@ -120,6 +120,50 @@ describe("connecting a source", () => {
     ]);
   });
 
+  it("keeps the working sign-in until a new one succeeds", async () => {
+    const fetchFn = standIn();
+    const db = createTestDb();
+    await connect(db, "indmoney", fetchFn);
+    const row = () => db.prepare("SELECT tokens_json, client_json, connected_at FROM source_connections").first();
+    const held = await row();
+    const elsewhere = "https://other.example.com/connections/indmoney/callback";
+    const start = async (address: string) => (await startConnect(db, "indmoney", address, fetchFn)).searchParams;
+    const stateOf = async (address: string) => (await start(address)).get("state") ?? "";
+
+    // Started and left, declined, and a code the source refuses, at the same address and at a new one that registers again.
+    for (const address of [callback("indmoney"), elsewhere]) {
+      await start(address);
+      expect(await row()).toEqual(held);
+      await expect(finishConnect(db, "indmoney", { state: await stateOf(address), error: "access_denied" }, fetchFn)).rejects.toThrow(ConnectError);
+      expect(await row()).toEqual(held);
+      await expect(finishConnect(db, "indmoney", { state: await stateOf(address), code: "wrong" }, fetchFn)).rejects.toThrow();
+      expect(await row()).toEqual(held);
+    }
+
+    // An address the source won't register is refused each time, never sent on with the old address's client.
+    const refusing: FetchLike = async (url, init) =>
+      new URL(url).pathname.endsWith("/register") ? Response.json({ error: "invalid_redirect_uri" }, { status: 400 }) : fetchFn(url, init);
+    for (let i = 0; i < 2; i++) await expect(startConnect(db, "indmoney", "https://refused.example.com/callback", refusing)).rejects.toThrow();
+    expect(await row()).toEqual(held);
+
+    // The old sign-in still reads, and still renews itself once its token runs out.
+    await setTokens(db, "indmoney", { ...(await tokensOf(db, "indmoney")), access_token: "expired" });
+    const mcp = await connectSource(db, "indmoney", fetchFn);
+    expect((await mcp.callTool({ name: "list_people", arguments: {} })).isError).toBeFalsy();
+    await mcp.close();
+
+    // A new one that succeeds takes its place, client and all.
+    const back = await approve(fetchFn, await startConnect(db, "indmoney", elsewhere, fetchFn));
+    const param = (name: string) => back.searchParams.get(name) ?? undefined;
+    await finishConnect(db, "indmoney", { code: param("code"), state: param("state"), iss: param("iss") }, fetchFn);
+    const now = await row();
+    expect([now?.client_json === held?.client_json, now?.tokens_json === held?.tokens_json]).toEqual([false, false]);
+    await setTokens(db, "indmoney", { ...(await tokensOf(db, "indmoney")), access_token: "expired" });
+    const renewed = await connectSource(db, "indmoney", fetchFn);
+    expect((await renewed.callTool({ name: "list_people", arguments: {} })).isError).toBeFalsy();
+    await renewed.close();
+  });
+
   it("names only field paths in shape errors", () => {
     const error = z.object({ amount: z.number() }).safeParse({ amount: "12345.67" }).error;
     expect(safeErrorText(error)).toBe("unexpected response shape at amount");

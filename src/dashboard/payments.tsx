@@ -119,7 +119,7 @@ export const TxnList: FC<{ rows: ListedTxn[]; today: string; currency?: string; 
         <section class="txday" aria-label={dayLabel(day.date, today)}>
           <header>
             <span>{dayLabel(day.date, today)}</span>
-            {day.rows.length > 1 ? <span class="fig">{money(Math.abs(day.rows.reduce((sum, t) => sum + t.amountMinor, 0)), currency)}</span> : null}
+            {day.rows.length > 1 && day.rows.every((t) => t.amountMinor > 0 === (day.rows[0] as ListedTxn).amountMinor > 0) ? <span class="fig">{money(Math.abs(day.rows.reduce((sum, t) => sum + t.amountMinor, 0)), currency)}</span> : null}
           </header>
           {day.rows.map((t) => (
             <Row t={t} currency={currency} showAccount={showAccount} payees={payees} sameDay={sameDay} />

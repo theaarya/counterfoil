@@ -66,6 +66,8 @@ export class ConnectError extends Error {
 interface ConnectionRow {
   redirect_url: string;
   client_json: string | null;
+  /** The registration made by a sign-in still in progress. */
+  new_client_json: string | null;
   tokens_json: string | null;
   code_verifier: string | null;
   state: string | null;
@@ -88,8 +90,9 @@ class D1OAuthProvider implements OAuthClientProvider {
     private readonly db: D1Database,
     private readonly source: SourceId,
     readonly row: ConnectionRow,
-    // Only the connect route may send the owner to the source's sign-in page; the collector can't.
-    private readonly interactive: boolean,
+    // A sign-in the owner started. Only then may they be sent to the source's page, and the token and client already
+    // held are left alone until a new token arrives: a source can refuse a new sign-in while the old one still works.
+    private readonly signingIn: boolean,
   ) {}
 
   get redirectUrl(): string {
@@ -108,23 +111,27 @@ class D1OAuthProvider implements OAuthClientProvider {
   }
 
   clientInformation(): StoredOAuthClientInformation | undefined {
-    return parsed(this.row.client_json);
+    return parsed((this.signingIn ? this.row.new_client_json : null) ?? this.row.client_json);
   }
 
   async saveClientInformation(info: StoredOAuthClientInformation): Promise<void> {
-    await this.save({ client_json: JSON.stringify(info) });
+    const client = JSON.stringify(info);
+    await this.save(this.signingIn ? { new_client_json: client } : { client_json: client });
   }
 
   tokens(): StoredOAuthTokens | undefined {
+    if (this.signingIn) return undefined;
     return parsed(this.row.tokens_json);
   }
 
   async saveTokens(tokens: StoredOAuthTokens): Promise<void> {
-    await this.save({ tokens_json: JSON.stringify(tokens), connected_at: this.row.connected_at ?? nowIso() });
+    const held = JSON.stringify(tokens);
+    if (this.signingIn) await this.save({ tokens_json: held, connected_at: nowIso(), client_json: this.row.new_client_json ?? this.row.client_json, new_client_json: null });
+    else await this.save({ tokens_json: held, connected_at: this.row.connected_at ?? nowIso() });
   }
 
   redirectToAuthorization(url: URL): void {
-    if (!this.interactive) throw new NeedsConnect(this.source, true);
+    if (!this.signingIn) throw new NeedsConnect(this.source, true);
     this.authorizationUrl = url;
   }
 
@@ -138,10 +145,12 @@ class D1OAuthProvider implements OAuthClientProvider {
   }
 
   async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): Promise<void> {
+    const client: Partial<ConnectionRow> = this.signingIn && this.row.new_client_json ? { new_client_json: null } : { client_json: null };
+    const tokens: Partial<ConnectionRow> = this.signingIn ? {} : { tokens_json: null, connected_at: null };
     const cleared: Record<typeof scope, Partial<ConnectionRow>> = {
-      all: { client_json: null, tokens_json: null, code_verifier: null, connected_at: null },
-      client: { client_json: null },
-      tokens: { tokens_json: null, connected_at: null },
+      all: { ...client, ...tokens, code_verifier: null },
+      client,
+      tokens,
       verifier: { code_verifier: null },
       discovery: {},
     };
@@ -159,35 +168,38 @@ class D1OAuthProvider implements OAuthClientProvider {
   }
 }
 
-async function loadProvider(db: D1Database, source: SourceId, interactive: boolean): Promise<D1OAuthProvider | null> {
+async function loadProvider(db: D1Database, source: SourceId, signingIn: boolean): Promise<D1OAuthProvider | null> {
   const row = await db
-    .prepare("SELECT redirect_url, client_json, tokens_json, code_verifier, state, connected_at FROM source_connections WHERE source = ?")
+    .prepare("SELECT redirect_url, client_json, new_client_json, tokens_json, code_verifier, state, connected_at FROM source_connections WHERE source = ?")
     .bind(source)
     .first<ConnectionRow>();
-  return row ? new D1OAuthProvider(db, source, row, interactive) : null;
+  return row ? new D1OAuthProvider(db, source, row, signingIn) : null;
 }
 
 /**
- * Starts a fresh sign-in and returns the source's authorization URL to send the browser to. Any old
- * token is dropped first, so Connect always asks again; the client registration is kept while the
- * callback URL is unchanged.
+ * Starts a fresh sign-in and returns the source's authorization URL to send the browser to. Connect
+ * always asks again, but the old token stays in use until finishConnect has a new one; the client
+ * registration is kept while the callback URL is unchanged.
  */
 export async function startConnect(db: D1Database, source: SourceId, redirectUrl: string, fetchFn?: FetchLike): Promise<URL> {
   await db
     .prepare(
       `INSERT INTO source_connections (source, redirect_url) VALUES (?, ?)
        ON CONFLICT (source) DO UPDATE SET
-         -- A client registered for other scopes may not be granted these, so it registers again.
-         client_json = CASE WHEN redirect_url = excluded.redirect_url AND json_extract(client_json, '$.scope') IS ? THEN client_json END,
-         redirect_url = excluded.redirect_url, tokens_json = NULL, connected_at = NULL, code_verifier = NULL, state = NULL,
+         redirect_url = excluded.redirect_url, new_client_json = NULL, code_verifier = NULL, state = NULL,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
     )
-    .bind(source, redirectUrl, sourceOf(source).scope ?? null)
+    .bind(source, redirectUrl)
     .run();
   const provider = await loadProvider(db, source, true);
   if (!provider) throw new Error(`${source}: connection row missing`);
+  // A client registered for another address or other scopes registers again. Not every source names the scopes it
+  // registered; none named means none refused.
+  const { scope } = sourceOf(source);
+  const registered = parsed<{ redirect_uris?: string[]; scope?: string }>(provider.row.client_json);
+  if (!registered?.redirect_uris?.includes(redirectUrl) || (scope && (registered.scope ?? scope) !== scope)) provider.row.client_json = null;
   const { auth } = await mcpClient();
-  const result = await auth(provider, { serverUrl: SOURCES[source].serverUrl, scope: sourceOf(source).scope, fetchFn });
+  const result = await auth(provider, { serverUrl: SOURCES[source].serverUrl, scope, fetchFn });
   if (result !== "REDIRECT" || !provider.authorizationUrl) throw new ConnectError(`${SOURCES[source].label} did not ask for a sign-in.`);
   return provider.authorizationUrl;
 }
@@ -199,11 +211,11 @@ export async function finishConnect(
   params: { code?: string; state?: string; iss?: string; error?: string },
   fetchFn?: FetchLike,
 ): Promise<void> {
-  const provider = await loadProvider(db, source, false);
+  const provider = await loadProvider(db, source, true);
   const label = SOURCES[source].label;
   if (!provider?.row.state || params.state !== provider.row.state) throw new ConnectError(`This ${label} sign-in expired or was already used. Connect again.`);
   if (params.error) {
-    await provider.save({ state: null, code_verifier: null });
+    await provider.save({ state: null, code_verifier: null, new_client_json: null });
     throw new ConnectError(`${label} did not connect (${params.error}).`);
   }
   if (!params.code) throw new ConnectError(`${label} sent no authorization code. Connect again.`);

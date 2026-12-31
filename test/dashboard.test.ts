@@ -321,6 +321,22 @@ describe("dashboard with sample data", () => {
     expect((await get(db, "/cash/out?category=groceries")).headers.get("location")).toBe("/cash?category=groceries#payments");
   });
 
+  it("lists what came in, and everything with own transfers, beside what was spent", async () => {
+    const month = await db.prepare("SELECT substr(MAX(txn_date), 1, 7) AS m FROM bank_txns WHERE amount_minor > 0 AND transfer_group IS NULL").first<string>("m");
+    const list = async (query: string) => {
+      const html = await (await get(db, `/cash?person=all&month=${month}&show=all${query}`)).text();
+      const amounts = [...html.slice(html.indexOf('id="payments"')).matchAll(/<span class="a( gain)?">/g)];
+      return { came: amounts.filter((a) => a[1]).length, went: amounts.filter((a) => !a[1]).length };
+    };
+    const [spent, came, every] = [await list(""), await list("&list=in"), await list("&list=all")];
+    expect([spent.came, came.went]).toEqual([0, 0]);
+    expect(came.came).toBeGreaterThan(0);
+    expect(every.came).toBe(came.came);
+    expect(every.went).toBeGreaterThanOrEqual(spent.went);
+    const rows = await db.prepare("SELECT COUNT(*) AS n FROM bank_txns WHERE substr(txn_date, 1, 7) = ? AND flow_month IS NULL").bind(month).first<number>("n");
+    expect(every.came + every.went).toBe(rows);
+  });
+
   it("splits joint accounts by share and keeps claims out of the total", async () => {
     const asOf = await db.prepare("SELECT MAX(as_of) AS d FROM net_worth_daily").first<string>("d");
     expect(asOf).toBe(today);

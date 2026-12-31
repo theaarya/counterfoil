@@ -61,6 +61,18 @@
       ],
       "triggers": { "crons": ["30 2 * * *"] }
     },
+    // demo: a made up family, view only, for anyone to look at (`npm run demo`). It is a Worker of its own (src/demo.ts)
+    // that hands out pages worked out beforehand: no database, storage, model, secret or nightly run, so nothing can be
+    // written and nothing of yours is in reach. Reachable nowhere until you add "routes" here.
+    "demo": {
+      "name": "counterfoil-demo",
+      "main": "src/demo.ts",
+      "build": { "command": "npx tsx scripts/build-demo.ts", "watch_dir": "src" },
+      // Page addresses come to the Worker; the files keep their names.
+      "assets": { "directory": "./.demo", "binding": "ASSETS", "html_handling": "none", "not_found_handling": "none" },
+      "workers_dev": false,
+      "preview_urls": false
+    },
     // prod: your own data on your own Cloudflare account, and the only environment to deploy.
     "prod": {
       "name": "counterfoil",

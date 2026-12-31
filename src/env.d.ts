@@ -9,7 +9,8 @@ interface Env {
   OAUTH_KV: KVNamespace;
   // Added by the OAuth provider to the requests it hands on; absent in the localhost stub.
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
-  ENVIRONMENT: "dev" | "mine" | "prod";
+  /** "demo" only while scripts/build-demo.ts works out the demo's pages: no Worker runs with it. */
+  ENVIRONMENT: "dev" | "mine" | "prod" | "demo";
   AUTH_MODE: "local-stub" | "access";
   // Cloudflare Access (prod vars): team domain as an origin, the counterfoil app's AUD tag, and the one email let in.
   ACCESS_TEAM_DOMAIN?: string;

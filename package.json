@@ -9,6 +9,7 @@
     "dev": "wrangler dev --env dev --local --ip 127.0.0.1 --test-scheduled",
     "sample": "wrangler d1 migrations apply DB --local --env dev && tsx scripts/seed-dev.ts",
     "mine": "wrangler d1 migrations apply DB --local --env mine && wrangler dev --env mine --local --ip 127.0.0.1 --test-scheduled",
+    "demo": "mkdir -p .demo && wrangler dev --env demo --local --ip 127.0.0.1",
     "import": "wrangler d1 migrations apply DB --local --env mine && tsx scripts/import.ts",
     "test": "vitest run --maxWorkers=2",
     "lint": "biome lint --error-on-warnings .",

@@ -8,7 +8,7 @@
   },
   "files": {
     // "!!" keeps Biome from even opening the real-data folders. The rest is mockups, generated files and an icon.
-    "includes": ["**", "!!imports", "!worker-configuration.d.ts", "!package-lock.json", "!public/icons"]
+    "includes": ["**", "!!imports", "!!.demo", "!worker-configuration.d.ts", "!package-lock.json", "!public/icons"]
   },
   "formatter": {
     "enabled": false

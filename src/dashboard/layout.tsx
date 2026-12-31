@@ -185,7 +185,11 @@ const AskBox: FC<{ questions: readonly string[] }> = ({ questions }) => (
   </section>
 );
 
-export const Layout: FC<{ title: string; active: string; environment: string; shell: Shell; sub?: string | null; back?: { href: string; label: string }; questions?: readonly string[] | null; tags?: Child; children?: Child }> = ({ title, active, environment, shell, sub, back, questions, tags, children }) => (
+export const Layout: FC<{ title: string; active: string; environment: string; shell: Shell; sub?: string | null; back?: { href: string; label: string }; questions?: readonly string[] | null; tags?: Child; children?: Child }> = ({ title, active, environment, shell, sub, back, questions: ask, tags, children }) => {
+  // The view only demo has nothing to ask, change or set.
+  const demo = environment === "demo";
+  const questions = demo ? null : ask;
+  return (
   <>
   {DOCTYPE}
   <html lang="en-IN" data-theme={shell.look ?? undefined}>
@@ -197,6 +201,7 @@ export const Layout: FC<{ title: string; active: string; environment: string; sh
         <Rail active={active} shell={shell} />
         <div class="app">
           <main id="main" class={questions ? undefined : "quiet"}>
+            {demo ? <p class="demo">Demo, view only. The family, every figure and every headline here are invented, market prices too.</p> : null}
             {back ? (
               <p class="backbar">
                 <a class="link" href={back.href}>
@@ -223,10 +228,12 @@ export const Layout: FC<{ title: string; active: string; environment: string; sh
                     ))}
                   </nav>
                 ) : null}
-                <a class="avatar" href="/settings" aria-label={shell.trouble ? "Settings, something needs a look" : "Settings"} aria-current={active === "/settings" ? "page" : undefined}>
-                  <Ico name="user" />
-                  {shell.trouble ? <i /> : null}
-                </a>
+                {demo ? null : (
+                  <a class="avatar" href="/settings" aria-label={shell.trouble ? "Settings, something needs a look" : "Settings"} aria-current={active === "/settings" ? "page" : undefined}>
+                    <Ico name="user" />
+                    {shell.trouble ? <i /> : null}
+                  </a>
+                )}
               </div>
             </header>
             {children}
@@ -235,12 +242,13 @@ export const Layout: FC<{ title: string; active: string; environment: string; sh
           <Tabs active={active} />
         </div>
       </div>
-      {tags}
+      {demo ? null : tags}
       <script src={SCRIPT_PATH} defer />
     </body>
   </html>
   </>
-);
+  );
+};
 
 /** Login and consent pages: the same look, without navigation. */
 export const Bare: FC<{ title: string; children?: Child }> = ({ title, children }) => (

@@ -171,7 +171,7 @@ This puts Counterfoil on your own domain, behind your own sign in, with a run at
    |---|---|
    | `GEMINI_API_KEY` | Sorting public headlines with a model. Without it, rules sort them |
 
-Only deploy `prod`. The other two environments have no sign in and answer to your own computer only.
+Deploy `prod` only. `dev` and `mine` have no sign in and answer to your own computer only. `demo` is for showing the app to others: pages of an invented family made beforehand, with no database behind them, and every write refused. ⚠ It has only been run locally so far.
 
 ## Commands
 
@@ -179,6 +179,7 @@ Only deploy `prod`. The other two environments have no sign in and answer to you
 |---|---|
 | `npm run sample`, `npm run dev` | Fill and open the app with made up data |
 | `npm run import`, `npm run mine` | Fill and open the app with your own data |
+| `npm run demo` | Build and open the view only demo: invented family, no database |
 | `npm test` | All tests |
 | `npm run typecheck` | Types |
 | `npm run eval` | The checks on AI notes alone |

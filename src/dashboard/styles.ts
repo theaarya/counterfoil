@@ -81,6 +81,7 @@ main.quiet { padding-bottom: 48px; }
 .top h1 { font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
 .asof { font-size: 14px; color: var(--text-2); }
 .top-act { flex: none; display: flex; align-items: center; gap: 10px; }
+.demo { border: 1px dashed var(--faint); border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; font-size: 13.5px; color: var(--text-2); }
 .env { font-size: 12px; color: var(--text-2); border: 1px dashed var(--faint); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
 .iconbtn { width: 42px; height: 42px; display: inline-grid; place-items: center; border: 0; background: none; color: var(--text-2); border-radius: 50%; cursor: pointer; padding: 0; }
 .iconbtn:hover { color: var(--text); background: var(--raise); }

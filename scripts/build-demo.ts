@@ -40,13 +40,9 @@ const attr = (text: string) => text.replaceAll("&amp;", "&").replaceAll("&#39;",
 const isClosed = (href: string) => CLOSED.test(new URL(attr(href), "http://localhost").pathname) || href.endsWith("#add");
 /** Words changed for the demo. */
 const WORDS: [RegExp, string][] = [
-  // Invented news and prices belong to invented companies, where anyone can read them; its links lead nowhere.
-  [/Microsoft(?: Corporation)?/g, "Sample Software"],
-  [/\bMSFT\b/g, "SAMPLE"],
+  // Invented prices belong to invented companies, where anyone can read them; links in the invented news lead nowhere.
   [/Apple Inc\./g, "Sample Devices"],
-  [/UTI Nifty 50 Index Fund/gi, "Sample Nifty 50 Index Fund"],
   [/Each is a real fund(?:'|&#39;)s price \([^)]*\), in rupees/g, "Each stands in for a fund that follows it, with invented prices, in rupees"],
-  [/SEBI tightens/g, "Regulator tightens"],
   [/ href="https:\/\/example\.test[^"]*"(?: target="_blank")?(?: rel="[^"]*")?/g, ""],
   [/<p class="note">Tap an entry typed here[^<]*<\/p>/g, ""],
   [/, 8 in the morning/g, ""],

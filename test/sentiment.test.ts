@@ -61,7 +61,14 @@ describe("on the pages", () => {
   beforeAll(async () => {
     await seedSampleData(db, today);
     await seedSampleViews(db, today);
-    share = (await db.prepare("SELECT id FROM instruments WHERE symbol = 'MSFT'").first<number>("id"))!;
+    share = (await db.prepare("SELECT id FROM instruments WHERE symbol = 'SAMPLE'").first<number>("id"))!;
+  });
+
+  it("the sample's invented headlines are all about invented holdings", async () => {
+    const { results } = await db.prepare("SELECT DISTINCT i.name, i.symbol FROM news_items n JOIN instruments i ON n.subject = 'ins:' || i.id").all<{ name: string | null; symbol: string }>();
+    expect(results.length).toBe(2);
+    for (const { name, symbol } of results) expect(name ?? symbol).toMatch(/^sample /i);
+    expect(await db.prepare("SELECT COUNT(*) AS n FROM news_items WHERE title GLOB '*SEBI*' OR title GLOB '*RBI*'").first<number>("n")).toBe(0);
   });
 
   it("a holding has its three lines, its headlines their word, and one not read yet has none", async () => {
@@ -76,7 +83,7 @@ describe("on the pages", () => {
 
   it("Mood counts the news on what the person in view holds, and says when there is none", async () => {
     const mine = await open("/markets/mood?person=me");
-    expect(mine.slice(mine.indexOf('id="tone"'))).toMatch(/Microsoft Corporation[\s\S]*?2 good, 1 bad, 1 neither way[\s\S]*?Mostly good/);
+    expect(mine.slice(mine.indexOf('id="tone"'))).toMatch(/Sample Software[\s\S]*?2 good, 1 bad, 1 neither way[\s\S]*?Mostly good/);
     expect(await open("/markets/mood?person=parent2")).toContain("No news this week that changes anything on what you hold.");
     expect(mine).toContain("71 a month ago, 35 a year ago");
     expect(mine).toMatch(/aria-label="India VIX, daily closes over the past year: lowest [\d.]+ on \d+ \w+, highest [\d.]+ on \d+ \w+"/);

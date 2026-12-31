@@ -27,17 +27,17 @@ describe("the Wealth pages", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    ["/wealth/returns?person=all", ["You against the index", "The same money, put in and taken out on the same days", "S&amp;P 500", "1 year", "Worth at the start", "Left out of both sides", "Microsoft Corporation"]],
+    ["/wealth/returns?person=all", ["You against the index", "The same money, put in and taken out on the same days", "S&amp;P 500", "1 year", "Worth at the start", "Left out of both sides", "Sample Software"]],
     ["/wealth/sips?person=all", ["Regular buys", "Invested each month"]],
     ["/wealth/returns?person=me&class=gold", ["Worth at the end", "Same money in a Nifty 50 fund"]],
     ["/wealth/returns?from=2026-12-01&to=2026-01-01", ["must come before"]],
     ["/wealth/check", ["Before you buy", "Look it up"]],
-    ["/wealth/decisions", ["Buy more: UTI Nifty 50", "After 3 months", "How does it look now?", "Next look back", "Would change my mind"]],
+    ["/wealth/decisions", ["Buy more: Sample Nifty 50", "After 3 months", "How does it look now?", "Next look back", "Would change my mind"]],
     ["/wealth/assets?person=all", ["Car loan", "Property", 'action="/wealth/own"']],
     ["/wealth/mix", ["Target mix", "How mixes did"]],
     ["/wealth/trades?person=all", ["Many trades (paste a CSV)"]],
     ["/wealth?person=all", ["US funds and shares", "What you hold, by size"]],
-    ["/?person=all", ["Home and vehicles", "By person", "Look back: UTI Nifty 50"]],
+    ["/?person=all", ["Home and vehicles", "By person", "Look back: Sample Nifty 50"]],
   ])("%s", async (path, expected) => {
     const res = await get(db, path);
     expect(res.status).toBe(200);
@@ -46,10 +46,10 @@ describe("the Wealth pages", () => {
   });
 
   it("shows a fund's news with what happened first and opinions folded", async () => {
-    const id = await db.prepare("SELECT id FROM instruments WHERE amfi_code IS NULL AND symbol LIKE 'UTI%'").first<number>("id");
+    const id = await db.prepare("SELECT id FROM instruments WHERE amfi_code IS NULL AND symbol LIKE 'SAMPLE NIFTY%'").first<number>("id");
     const html = await (await get(db, `/wealth/${id}`)).text();
     expect(html).toContain("more: price moves and opinions");
-    expect(html.indexOf("SEBI tightens")).toBeLessThan(html.indexOf("Best index funds to buy"));
+    expect(html.indexOf("Regulator tightens")).toBeLessThan(html.indexOf("Best index funds to buy"));
   });
 
   it("adds, updates and takes off a balance, and refuses another site's form", async () => {

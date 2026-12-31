@@ -114,12 +114,12 @@ function trade(today: string, t: { symbol: string; isin: string; segment: "EQ" |
   };
 }
 
-// Public instruments; quantities and prices are invented. Latest prices are seeded below and
-// replaced by real ones when the dev collector runs.
+// Quantities and prices are invented. The two ETFs are public, and get real prices when the dev collector runs. The fund
+// has invented headlines further down, so it is invented too: an ISIN of no real fund keeps the collector from naming it.
 const SAMPLE_INSTRUMENTS = [
   { symbol: "NIFTYBEES", isin: "INF204KB14I2", segment: "EQ" as const, latest: 285 },
   { symbol: "GOLDBEES", isin: "INF204KB17I5", segment: "EQ" as const, latest: 98 },
-  { symbol: "UTI NIFTY 50 INDEX FUND - DIRECT PLAN", isin: "INF789F01XA0", segment: "MF" as const, latest: 180 },
+  { symbol: "Sample Nifty 50 Index Fund - Direct Plan", isin: "INFSAMPLE001", segment: "MF" as const, latest: 180 },
 ];
 
 const SAMPLE_BTC = {
@@ -259,7 +259,7 @@ export async function seedSampleViews(db: D1Database, today: string): Promise<vo
   await insertRows(db, "INSERT OR IGNORE INTO series_daily (series, as_of, close, source) VALUES ", "(?, ?, ?, ?)", series, 24);
   const id = async (symbol: string) => (await db.prepare("SELECT id FROM instruments WHERE symbol = ?").bind(symbol).first<number>("id")) as number;
   const etf = await id("NIFTYBEES");
-  const fund = await id("UTI NIFTY 50 INDEX FUND - DIRECT PLAN");
+  const fund = await id("Sample Nifty 50 Index Fund - Direct Plan");
   const gold = await id("GOLDBEES");
   const past = [[etf, 285], [gold, 98], [fund, 180]].flatMap(([instrument, latest]) =>
     Array.from({ length: 520 - HISTORY_DAYS }, (_, i) => i + HISTORY_DAYS).map((d) => [instrument, addDays(today, -d), Math.round((latest as number) * (1 - d * 0.00045 + Math.sin((d + (instrument as number) * 30) / 50) * 0.04) * 100) / 100, "INR", "sample", `${today}T00:00:00Z`]),
@@ -268,13 +268,13 @@ export async function seedSampleViews(db: D1Database, today: string): Promise<vo
   await db.prepare("INSERT OR IGNORE INTO instrument_events (instrument_id, ex_date, kind, value, currency, source, fetched_at) VALUES (?, ?, 'dividend', 2.5, 'INR', 'sample', ?)").bind(etf, addDays(today, -120), `${today}T00:00:00Z`).run();
   await recordDividends(db);
 
-  // A US share the way INDmoney reports it: units and cost today, no buy dates; a little more bought each week.
+  // A US share the way INDmoney reports it, of an invented company since its headlines are invented: units and cost today, no buy dates; a little more bought each week.
   await ensureAccount(db, { id: "sample-us", kind: "broker_us", platform: "INDmoney", label: "US stocks (sample)", currency: "USD", source: "indmoney", owners: [{ personId: "me", share: 1 }] });
   await ensureFixedHolding(db, {
-    personId: "me", accountId: "sample-us", label: "Microsoft (sample)", quantity: 1, costMinor: 4_200_000, currency: "INR", acquiredOn: null,
-    instrument: { symbol: "MSFT", name: "Microsoft Corporation", kind: "stock", assetClass: "equity", currency: "USD" },
+    personId: "me", accountId: "sample-us", label: "Sample Software", quantity: 1, costMinor: 4_200_000, currency: "INR", acquiredOn: null,
+    instrument: { symbol: "SAMPLE", name: "Sample Software", kind: "stock", assetClass: "equity", currency: "USD" },
   });
-  const us = await id("MSFT");
+  const us = await id("SAMPLE");
   for (let d = HISTORY_DAYS - 1; d >= 0; d--) {
     const date = addDays(today, -d);
     await db.prepare("INSERT OR IGNORE INTO prices_daily (instrument_id, price_date, price, currency, source, fetched_at) VALUES (?, ?, ?, 'INR', 'sample', ?)").bind(us, date, 45_000 + Math.sin(d / 4) * 1_200, `${today}T00:00:00Z`).run();
@@ -288,7 +288,7 @@ export async function seedSampleViews(db: D1Database, today: string): Promise<vo
     await valuePortfolio(db, addDays(today, -d), `${addDays(today, -d)}T02:30:00.000Z`);
   }
 
-  await addDecision(db, { subject: "mf:120716", name: "UTI Nifty 50 Index Fund - Direct Plan - Growth", personId: "me", action: "add", amount: 10_000, reason: "Low fee, and it tracks its index closely", changeMind: "The fee going up, or a wide gap to the index", price: 172.4 }, addDays(today, -95));
+  await addDecision(db, { subject: "mf:120716", name: "Sample Nifty 50 Index Fund - Direct Plan - Growth", personId: "me", action: "add", amount: 10_000, reason: "Low fee, and it tracks its index closely", changeMind: "The fee going up, or a wide gap to the index", price: 172.4 }, addDays(today, -95));
   await addDecision(db, { subject: "yahoo:AAPL", name: "Apple Inc.", personId: "me", action: "skip", reason: "Already a large part of the index fund", price: 18_400 }, addDays(today, -12));
   await db.batch([
     db.prepare("UPDATE decisions SET latest_price = price * 1.061, latest_index = index_level * 1.032, latest_on = ?").bind(today),
@@ -303,7 +303,7 @@ export async function seedSampleViews(db: D1Database, today: string): Promise<vo
       ["Sample Fund raises its cash holding to 18 percent", 1],
       ["Sample Fund shares exposure rises as markets rally 2 percent", 2],
       ["Best index funds to buy now", 3],
-      ["SEBI tightens rules on how funds report overseas holdings", 4],
+      ["Regulator tightens rules on how funds report overseas holdings", 4],
     ].map(([title, days], i) => [`ins:${fund}`, "news", title, `https://example.test/${i}`, "Sample Publisher", at(days as number), at(0)]),
     14,
   );

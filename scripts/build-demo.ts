@@ -1,16 +1,16 @@
-// Works out every page of the view only demo (src/demo.ts) from the made up family and writes them to .demo/, once:
-// a visitor costs no database reads and no working out. It runs the app itself against a database in memory, follows
-// its links as a reader would, and takes out what only makes sense with a server behind it.
+// Works out every page of the view only demo from the made up family and writes them to .demo/ as plain files, each with
+// an address of its own. No Worker runs behind them, so there is nothing to write to, nothing to run, and a visitor costs
+// no database reads. It runs the app itself against a database in memory, follows its links as a reader would, and takes
+// out what only makes sense with a server behind it.
 //
 //   npm run demo     (or, as part of it, npx wrangler dev --env demo)
 
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app } from "../src/app";
 import { CSS_PATH, SCRIPT_PATH } from "../src/dashboard/files";
 import { EVERYONE } from "../src/dashboard/frame";
-import { pageFile } from "../src/demo";
 import { istDate } from "../src/lib/dates";
 import { createTestDb } from "../test/helpers/d1";
 import { SAMPLE_YEAR_DAYS, seedSampleData, seedSampleNights, seedSampleViews, seedSampleYear } from "./sample-data";
@@ -19,6 +19,18 @@ const ROOT = join(import.meta.dirname, "..");
 const OUT = join(ROOT, ".demo");
 /** Far more than there are: past it, some link is making new addresses without end. */
 const MOST_PAGES = 5_000;
+
+/** For every file: a page can't send a form anywhere or be put inside another site. */
+const HEADERS = `/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+/s/*
+  Cache-Control: public, max-age=31536000, immutable
+`;
+/** After a part is swapped, the app keeps "whose money" on it by ?person=; here each person has addresses of their own. */
+const WHO_AFTER_SWAP = /document\.querySelectorAll\("\.who a"\)\.forEach\(w=>\{.*?\}\);/;
 
 /** What needs typing, a sign-in, a model or a file, and so isn't in the demo. */
 const CLOSED = /^\/(settings|ask|ai|cards|data|connections|mcp|authorize|oauth|quick-add|tax\/typed|wealth\/check|cash\/tag|cash\/payments\.csv)(\/|$)/;
@@ -58,8 +70,16 @@ export function viewOnly(html: string): string {
   );
 }
 
-/** Every page by its file, for as many links as there are from Home. */
-export async function demoPages(today = istDate(new Date()), days = SAMPLE_YEAR_DAYS): Promise<Map<string, string>> {
+/** A page's own address: whose money it is, the page, then what was asked of it. The day comes last, as the slider adds it. */
+export function addressOf(person: string, path: string, query: URLSearchParams): string {
+  const asked = [...query].filter(([key]) => key !== "person").sort(([a], [b]) => Number(a === "day") - Number(b === "day") || (a < b ? -1 : 1));
+  const words = asked.map(([key, value]) => `${key}-${encodeURIComponent(value).replace(/%20/g, "-").replace(/[^A-Za-z0-9-]/g, "_")}`.toLowerCase());
+  const page = `${person === EVERYONE ? "" : `/${person}`}${path === "/" ? "" : path}`;
+  return (words.length > 0 ? `${page}/q-${words.join("-")}` : page) || "/";
+}
+
+/** Every file of the demo by its name, for as many links as there are from Home. */
+export async function demoFiles(today = istDate(new Date()), days = SAMPLE_YEAR_DAYS): Promise<Map<string, string>> {
   const db = createTestDb();
   await seedSampleData(db, today, days);
   await seedSampleViews(db, today);
@@ -68,61 +88,85 @@ export async function demoPages(today = istDate(new Date()), days = SAMPLE_YEAR_
   const env = { DB: db, ENVIRONMENT: "demo", AUTH_MODE: "local-stub" } as unknown as Env;
   const open = (path: string) => app.request(`http://localhost${path}`, { headers: { host: "localhost" } }, env);
 
-  const files = new Map<string, string>();
-  const seen = new Set<string>();
-  const waiting: { person: string; url: URL }[] = [];
-  const add = (href: string, from: { person: string; url: URL }) => {
+  interface Place { person: string; url: URL; address: string }
+  const placeOf = (href: string, from: Pick<Place, "person" | "url">): Place | null => {
     const url = new URL(attr(href), from.url);
-    if (url.origin !== from.url.origin || CLOSED.test(url.pathname) || /\.\w+$/.test(url.pathname)) return;
+    if (url.origin !== from.url.origin || CLOSED.test(url.pathname) || /\.\w+$/.test(url.pathname) || url.pathname.startsWith("/s/")) return null;
     const person = url.searchParams.get("person") ?? from.person;
     url.searchParams.delete("person");
-    url.hash = "";
     url.searchParams.sort();
-    const key = `${person} ${url.pathname}${url.search}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    waiting.push({ person, url });
+    return { person, url, address: addressOf(person, url.pathname, url.searchParams) };
+  };
+  const pages = new Map<string, { html: string; place: Place }>();
+  const seen = new Map<string, string>();
+  const waiting: Place[] = [];
+  const add = (href: string, from: Pick<Place, "person" | "url">) => {
+    const place = placeOf(href, from);
+    if (!place) return;
+    const wanted = `${place.person} ${place.url.pathname}${place.url.search}`;
+    const known = seen.get(place.address);
+    if (known !== undefined && known !== wanted) throw new Error(`${place.address} would be two pages: ${known} and ${wanted}`);
+    if (known !== undefined) return;
+    seen.set(place.address, wanted);
+    waiting.push(place);
   };
   add("/", { person: EVERYONE, url: new URL("http://localhost/") });
-  for (let next = waiting.shift(); next; next = waiting.shift()) {
-    const { person, url } = next;
-    const asked = new URL(url);
-    asked.searchParams.set("person", person);
+  for (let place = waiting.shift(); place; place = waiting.shift()) {
+    const asked = new URL(place.url);
+    asked.searchParams.set("person", place.person);
     let res = await open(asked.pathname + asked.search);
     // An old address leads on to today's; the demo keeps what is there under both.
     const to = res.headers.get("location");
     if (to && res.status >= 300 && res.status < 400) {
       const on = new URL(to, asked);
       if (CLOSED.test(on.pathname)) continue;
-      on.searchParams.set("person", person);
+      on.searchParams.set("person", place.person);
       res = await open(on.pathname + on.search);
     }
     if (res.status === 404) continue;
-    if (!res.ok) throw new Error(`${url.pathname}${url.search} answered ${res.status}`);
+    if (!res.ok) throw new Error(`${asked.pathname}${asked.search} answered ${res.status}`);
     const html = viewOnly(await res.text());
-    files.set(await pageFile(person, url.pathname, url.searchParams), html);
-    if (files.size > MOST_PAGES) throw new Error(`more than ${MOST_PAGES} pages: the last was ${url.pathname}${url.search}`);
-    for (const [, href] of html.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)) add(href as string, next);
-    for (const [, href] of html.matchAll(/\bdata-load="([^"]*)"/g)) add(href as string, next);
+    pages.set(place.address, { html, place });
+    if (pages.size > MOST_PAGES) throw new Error(`more than ${MOST_PAGES} pages: the last was ${place.address}`);
+    for (const [, href] of html.matchAll(/(?:<a\b[^>]*\bhref|\bdata-load)="([^"]*)"/g)) add(href as string, place);
     // The slider over a month's days makes its links in the browser: one for each day with payments.
     const month = /"days":(\[\[[\s\S]*?\]\])\}/.exec(html);
-    const link = /href="(\/cash\?month=[\d-]+)&amp;day=\d+"/.exec(html);
+    const link = /data-days="([^"]*)"/.exec(html);
     if (month && link)
-      for (const [i, day] of (JSON.parse(month[1] as string) as number[][]).entries()) if ((day[1] ?? 0) > 0) add(`${link[1]}&day=${i + 1}`, next);
+      for (const [i, day] of (JSON.parse(month[1] as string) as number[][]).entries()) if ((day[1] ?? 0) > 0) add(`${link[1]}${i + 1}`, place);
   }
-  files.set("/pages/missing.html", viewOnly(await (await open("/nowhere")).text()));
-  for (const path of [CSS_PATH, SCRIPT_PATH]) files.set(path, await (await open(path)).text());
+
+  /** The same page with every link leading to a file, and none to what the app doesn't have. */
+  const linked = (html: string, from: Pick<Place, "person" | "url">) =>
+    html
+      .replace(/(<a\b[^>]*?) href="([^"]*)"/g, (all, before: string, href: string) => {
+        if (/^(#|https?:)/.test(href)) return all;
+        const place = placeOf(href, from);
+        return place && pages.has(place.address) ? `${before} href="${place.address}${place.url.hash}"` : before;
+      })
+      .replace(/ data-load="([^"]*)"/g, (_, href: string) => ` data-load="${placeOf(href, from)?.address}"`)
+      .replace(/ data-days="([^"]*)"/g, (_, href: string) => ` data-days="${placeOf(href, from)?.address}"`);
+  const files = new Map<string, string>();
+  for (const [address, { html, place }] of pages) files.set(address === "/" ? "/index.html" : `${address}.html`, linked(html, place));
+  const home = { person: EVERYONE, url: new URL("http://localhost/") };
+  files.set("/404.html", linked(viewOnly(await (await open("/nowhere")).text()), home));
+  files.set(CSS_PATH, await (await open(CSS_PATH)).text());
+  const script = await (await open(SCRIPT_PATH)).text();
+  if (!WHO_AFTER_SWAP.test(script)) throw new Error("the page script changed: look at WHO_AFTER_SWAP again");
+  files.set(SCRIPT_PATH, script.replace(WHO_AFTER_SWAP, ""));
+  files.set("/_headers", `${readFileSync(join(ROOT, "public/_headers"), "utf8").trimEnd()}\n${HEADERS}`);
   return files;
 }
 
 async function main() {
-  const files = await demoPages();
-  rmSync(OUT, { recursive: true, force: true });
-  for (const dir of ["pages", "s"]) mkdirSync(join(OUT, dir), { recursive: true });
+  const files = await demoFiles();
+  // Emptied, not removed: wrangler watches the folder itself.
+  mkdirSync(OUT, { recursive: true });
+  for (const old of readdirSync(OUT)) rmSync(join(OUT, old), { recursive: true });
   for (const kept of ["fonts", "icons", "manifest.webmanifest"]) cpSync(join(ROOT, "public", kept), join(OUT, kept), { recursive: true });
-  writeFileSync(join(OUT, "_headers"), `${readFileSync(join(ROOT, "public/_headers"), "utf8").trimEnd()}\n/s/*\n  Cache-Control: public, max-age=31536000, immutable\n`);
   let bytes = 0;
   for (const [file, text] of files) {
+    mkdirSync(dirname(join(OUT, file)), { recursive: true });
     writeFileSync(join(OUT, file), text);
     bytes += text.length;
   }

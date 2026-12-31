@@ -5,7 +5,7 @@
   // Values in <angle brackets> are placeholders: see "Run it every night on Cloudflare" in README.md.
   "name": "counterfoil",
   "account_id": "<your-cloudflare-account-id>",
-  "main": "src/index.ts",
+  // "main" is given in each environment that runs code, so the demo, which has none, can't pick it up from here.
   "compatibility_date": "2026-11-20",
   // agents/mcp needs node:async_hooks. global_fetch_strictly_public lets the OAuth provider fetch MCP clients'
   // metadata documents (CIMD) without same-zone routing (SSRF protection); every other fetch here is public anyway.
@@ -21,6 +21,7 @@
     // dev: sample data, LOCAL ONLY (`npm run dev`). Never deploy it: it has no login.
     "dev": {
       "name": "counterfoil-dev",
+      "main": "src/index.ts",
       "vars": {
         "ENVIRONMENT": "dev",
         // local-stub: no login and no MCP OAuth, and only for requests to localhost (src/auth/guard.ts).
@@ -46,6 +47,7 @@
     // mine: your own data, kept on this computer (`npm run import`, then `npm run mine`). LOCAL ONLY, like dev.
     "mine": {
       "name": "counterfoil-mine",
+      "main": "src/index.ts",
       "vars": { "ENVIRONMENT": "mine", "AUTH_MODE": "local-stub" },
       "d1_databases": [
         {
@@ -61,21 +63,20 @@
       ],
       "triggers": { "crons": ["30 2 * * *"] }
     },
-    // demo: a made up family, view only, for anyone to look at (`npm run demo`). It is a Worker of its own (src/demo.ts)
-    // that hands out pages worked out beforehand: no database, storage, model, secret or nightly run, so nothing can be
-    // written and nothing of yours is in reach. Reachable nowhere until you add "routes" here.
+    // demo: a made up family, view only, for anyone to look at (`npm run demo`). Files alone, worked out beforehand by
+    // scripts/build-demo.ts: no code, database, storage, model, secret or nightly run, so nothing can be written and
+    // nothing of yours is in reach. It has no address here: give yours when you deploy it, with --domain.
     "demo": {
       "name": "counterfoil-demo",
-      "main": "src/demo.ts",
       "build": { "command": "npx tsx scripts/build-demo.ts", "watch_dir": "src" },
-      // Page addresses come to the Worker; the files keep their names.
-      "assets": { "directory": "./.demo", "binding": "ASSETS", "html_handling": "none", "not_found_handling": "none" },
+      "assets": { "directory": "./.demo", "html_handling": "auto-trailing-slash", "not_found_handling": "404-page" },
       "workers_dev": false,
       "preview_urls": false
     },
     // prod: your own data on your own Cloudflare account, and the only environment to deploy.
     "prod": {
       "name": "counterfoil",
+      "main": "src/index.ts",
       "vars": {
         "ENVIRONMENT": "prod",
         // access: Cloudflare Access signs the owner in; every page checks its JWT (src/auth/guard.ts); /mcp by OAuth.

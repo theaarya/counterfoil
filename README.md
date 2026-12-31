@@ -171,7 +171,7 @@ This puts Counterfoil on your own domain, behind your own sign in, with a run at
    |---|---|
    | `GEMINI_API_KEY` | Sorting public headlines with a model. Without it, rules sort them |
 
-Deploy `prod` only. `dev` and `mine` have no sign in and answer to your own computer only. `demo` is for showing the app to others: pages of an invented family made beforehand, with no database behind them, and every write refused. ⚠ It has only been run locally so far.
+Deploy `prod` only. `dev` and `mine` have no sign in and answer to your own computer only. `demo` is for showing the app to others: plain files of an invented family's pages, with no code or database behind them. To put it on an address of yours: `npx wrangler deploy --env demo --domain <your-demo-domain>`.
 
 ## Commands
 

@@ -1,5 +1,5 @@
 // Works out every page of the view only demo from the made up family and writes them to .demo/ as plain files, each with
-// an address of its own. No Worker runs behind them, so there is nothing to write to, nothing to run, and a visitor costs
+// an address of its own, behind a front page that says what the app does (front-page.ts). No Worker runs behind them, so there is nothing to write to, nothing to run, and a visitor costs
 // no database reads. It runs the app itself against a database in memory, follows its links as a reader would, and takes
 // out what only makes sense with a server behind it.
 //
@@ -13,6 +13,7 @@ import { CSS_PATH, SCRIPT_PATH } from "../src/dashboard/files";
 import { EVERYONE } from "../src/dashboard/frame";
 import { istDate } from "../src/lib/dates";
 import { createTestDb } from "../test/helpers/d1";
+import { DEMO_HOME, frontPage, PICTURES } from "./front-page";
 import { SAMPLE_YEAR_DAYS, seedSampleData, seedSampleNights, seedSampleViews, seedSampleYear } from "./sample-data";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -74,8 +75,9 @@ export function viewOnly(html: string): string {
 export function addressOf(person: string, path: string, query: URLSearchParams): string {
   const asked = [...query].filter(([key]) => key !== "person").sort(([a], [b]) => Number(a === "day") - Number(b === "day") || (a < b ? -1 : 1));
   const words = asked.map(([key, value]) => `${key}-${encodeURIComponent(value).replace(/%20/g, "-").replace(/[^A-Za-z0-9-]/g, "_")}`.toLowerCase());
-  const page = `${person === EVERYONE ? "" : `/${person}`}${path === "/" ? "" : path}`;
-  return (words.length > 0 ? `${page}/q-${words.join("-")}` : page) || "/";
+  // The main address is the front page's, so the family's Home has one of its own.
+  const page = `${person === EVERYONE ? "" : `/${person}`}${path === "/" ? "" : path}` || DEMO_HOME;
+  return words.length > 0 ? `${page}/q-${words.join("-")}` : page;
 }
 
 /** Every file of the demo by its name, for as many links as there are from Home. */
@@ -147,7 +149,8 @@ export async function demoFiles(today = istDate(new Date()), days = SAMPLE_YEAR_
       .replace(/ data-load="([^"]*)"/g, (_, href: string) => ` data-load="${placeOf(href, from)?.address}"`)
       .replace(/ data-days="([^"]*)"/g, (_, href: string) => ` data-days="${placeOf(href, from)?.address}"`);
   const files = new Map<string, string>();
-  for (const [address, { html, place }] of pages) files.set(address === "/" ? "/index.html" : `${address}.html`, linked(html, place));
+  for (const [address, { html, place }] of pages) files.set(`${address}.html`, linked(html, place));
+  files.set("/index.html", frontPage());
   const home = { person: EVERYONE, url: new URL("http://localhost/") };
   files.set("/404.html", linked(viewOnly(await (await open("/nowhere")).text()), home));
   files.set(CSS_PATH, await (await open(CSS_PATH)).text());
@@ -164,6 +167,7 @@ async function main() {
   mkdirSync(OUT, { recursive: true });
   for (const old of readdirSync(OUT)) rmSync(join(OUT, old), { recursive: true });
   for (const kept of ["fonts", "icons", "manifest.webmanifest"]) cpSync(join(ROOT, "public", kept), join(OUT, kept), { recursive: true });
+  cpSync(join(ROOT, "docs/screenshots/front"), join(OUT, PICTURES), { recursive: true });
   let bytes = 0;
   for (const [file, text] of files) {
     mkdirSync(dirname(join(OUT, file)), { recursive: true });

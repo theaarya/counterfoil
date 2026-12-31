@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { demoFiles } from "../scripts/build-demo";
+import { DEMO_HOME, PICTURES } from "../scripts/front-page";
 import { app } from "../src/app";
 
 // The demo is for anyone to open, so what it can't do matters more than what it shows.
@@ -36,7 +37,7 @@ describe("the view only demo", () => {
     for (const [name, html] of pages()) {
       expect(html, name).not.toMatch(/<form|<textarea|<select|type="(?:submit|file|password|text|number|date|search|checkbox)"|data-tag=|data-ask=/);
       expect(html, name).not.toMatch(/Microsoft|MSFT|Apple Inc|\bUTI\b|example\.test|localhost/i);
-      if (html.includes("<body")) expect(html, name).toContain("The family, every figure and every headline here are invented");
+      if (html.includes("<body")) expect(html, name).toContain(name === "/index.html" ? "The family and every figure in these screens are invented" : "The family, every figure and every headline here are invented");
     }
   });
 
@@ -46,12 +47,27 @@ describe("the view only demo", () => {
       for (const [, href] of html.matchAll(/(?:<a\b[^>]* href|data-load)="(\/[^"#]*)/g)) if (!files.has(href === "/" ? "/index.html" : `${href}.html`)) broken.add(`${name} ${href}`);
     expect([...broken].slice(0, 5)).toEqual([]);
     expect(files.get("/me.html")).toContain('href="/me/cash"');
-    expect(files.get("/me.html")).not.toBe(files.get("/index.html"));
+    expect(files.get("/me.html")).not.toBe(files.get(`${DEMO_HOME}.html`));
     expect(files.get("/cash/q-list-in-month-2026-12.html")).toContain('id="spending"');
     expect(files.get("/wealth/1/q-part-row.html")).toContain("data-part");
     // The slider's links: this month's days, by the address it adds the day to.
     const days = /data-days="([^"]*)"/.exec(files.get("/cash.html") ?? "")?.[1];
     expect([...files.keys()].filter((f) => f.startsWith(`${days}`)).length).toBeGreaterThan(3);
+  });
+});
+
+describe("the front page", () => {
+  it("opens the demo, and has every picture it shows", () => {
+    const html = files.get("/index.html") ?? "";
+    expect(html).toContain(`href="${DEMO_HOME}">Click through the demo`);
+    const pictures = [...html.matchAll(/(?:src|srcset|content)="(?:https:\/\/[^/"]+)?(\/[^"]+\.(?:webp|jpg))"/g)].map(([, at]) => at as string);
+    expect(pictures.length).toBe(17);
+    for (const at of pictures) expect([at, existsSync(join(ROOT, "docs/screenshots/front", at.slice(PICTURES.length)))]).toEqual([at, true]);
+  });
+
+  it("is not where the demo's own Home links lead", () => {
+    for (const [name, html] of pages()) expect(html, name).not.toMatch(/<a\b[^>]* href="\/(?:[?#][^"]*)?"/);
+    expect(files.get("/cash.html")).toContain(`<a class="brand" href="${DEMO_HOME}">`);
   });
 });
 
@@ -92,7 +108,7 @@ describe("the demo as Cloudflare's own server hands it out", () => {
   });
 
   it("opens the pages with their headers, and has none of the closed ones", async () => {
-    for (const path of ["/", "/me", "/cash", "/wealth/assets", "/markets", "/tax"]) {
+    for (const path of ["/", DEMO_HOME, "/me", "/cash", "/wealth/assets", "/markets", "/tax"]) {
       const res = await fetch(origin + path);
       expect([path, res.status, res.headers.get("x-content-type-options")]).toEqual([path, 200, "nosniff"]);
       expect(res.headers.get("content-security-policy")).toContain("form-action 'none'; frame-ancestors 'none'");

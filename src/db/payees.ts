@@ -1,12 +1,12 @@
 import type { PayeePart } from "../analysis/payees";
-import { flowSql, LOAN_CATEGORIES, sqlList, TEXT_NAMES_SQL } from "./queries";
+import { flowSql, TEXT_NAMES_SQL } from "./queries";
 
 // Who money went to and came from. The database adds up the rows that surely share a payee; what is left (a few hundred
 // lines a year, not every payment) is named and joined by byPayee. Moves between own accounts are left out, and amounts
 // are what the monthly totals count: after refunds its source has linked, at the chosen person's share.
 
-/** `since` null reads everything kept. With `loans`, only money lent, borrowed or paid back, each tag by itself. */
-export async function payeeParts(db: D1Database, ask: { since: string | null; personId: string | null; loans?: boolean }): Promise<PayeePart[]> {
+/** `since` null reads everything kept. */
+export async function payeeParts(db: D1Database, ask: { since: string | null; personId: string | null }): Promise<PayeePart[]> {
   const { results } = await db
     .prepare(
       // Beside MAX(), SQLite takes the other plain columns from the row that holds it: the latest payment's.
@@ -16,8 +16,7 @@ export async function payeeParts(db: D1Database, ask: { since: string | null; pe
               SUM(t.amount_minor < 0) AS paid, SUM(t.amount_minor > 0) AS came
        FROM bank_txns t LEFT JOIN account_owners o ON o.account_id = t.account_id AND o.person_id = ?2
        WHERE (?1 IS NULL OR t.txn_date >= ?1) AND (?2 IS NULL OR o.person_id IS NOT NULL) AND ${flowSql("?2")} <> 'transfer'
-         ${ask.loans ? `AND TRIM(t.category) COLLATE NOCASE IN (${sqlList(LOAN_CATEGORIES)})` : ""}
-       GROUP BY t.merchant, text${ask.loans ? ", LOWER(TRIM(t.category))" : ""}`,
+       GROUP BY t.merchant, text`,
     )
     .bind(ask.since, ask.personId)
     .all<Omit<PayeePart, "narration"> & { text: string | null }>();

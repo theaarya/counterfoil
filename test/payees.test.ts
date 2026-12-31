@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { seedSampleData } from "../scripts/sample-data";
 import { app } from "../src/app";
 import { moneyFlow, moneyView } from "../src/analysis/money";
-import { byPayee, loansByPerson } from "../src/analysis/payees";
+import { byPayee } from "../src/analysis/payees";
 import { monthName } from "../src/dashboard/format";
 import { payee } from "../src/dashboard/payee";
 import { ensureAccount, ensurePeople } from "../src/db/ingest";
@@ -83,7 +83,7 @@ describe("the month in one picture", () => {
   });
 });
 
-describe("payees and people", () => {
+describe("payees", () => {
   const db = createTestDb();
   beforeAll(async () => {
     await seedSampleData(db, today);
@@ -135,27 +135,14 @@ describe("payees and people", () => {
     expect((await find(db, "land", { origin: "https://evil.example" })).status).toBe(403);
   });
 
-  it("counts only money tagged lent, borrowed or paid back with each person", async () => {
-    const loans = loansByPerson(await payeeParts(db, { since: null, personId: null, loans: true }), payee);
-    expect(loans.map((l) => [l.name, l.lent, l.theyPaid, l.borrowed, l.youPaid, l.out].map((v) => (typeof v === "number" ? v / 100 : v)))).toEqual([
-      ["Sample Friend", 7_500, 4_000, 0, 0, 3_500],
-      ["Sample Cousin", 0, 0, 5_000, 1_500, -3_500],
-      ["Sample Flatmate", 2_200, 2_200, 0, 0, 0],
-    ]);
-    const html = await open(db, "/cash/people?person=all");
-    expect(words(html, 'id="out"')).toMatch(/Still out\|₹3,500\|.*Sample Friend\|₹7,500\| lent · \|₹4,000\| paid back to you/);
-    expect(words(html, 'id="over"')).toMatch(/Sample Cousin\|₹5,000\| borrowed · \|₹1,500\| paid back by you/);
-    expect(html).toContain("Only payments tagged Lent, Borrowed or Return count");
-    // The axis names its lines as they are: ₹2.5k, not ₹3k.
-    const friend = loans[0]!;
-    expect([...(await open(db, `/cash/payee/${friend.id}?person=all`)).matchAll(/class="tick y"[^>]*>([^<]*)/g)].slice(0, 3).map((m) => m[1])).toEqual(["₹2.5k", "₹5.0k", "₹7.5k"]);
-    // What was paid and what came in are each there by month, on one scale.
+  it("shows a payee's payments by month, out and in on one scale", async () => {
+    const friend = byPayee(await payeeParts(db, { since: null, personId: null }), payee).find((p) => p.name === "Sample Friend")!;
     const about = await open(db, `/cash/payee/${friend.id}?person=all`);
+    // The axis names its lines as they are: ₹2.5k, not ₹3k.
+    expect([...about.matchAll(/class="tick y"[^>]*>([^<]*)/g)].slice(0, 3).map((m) => m[1])).toEqual(["₹2.5k", "₹5.0k", "₹7.5k"]);
     const inNov = (side: string) => words(about, `${side} per month</caption>`, "</table>");
     expect(inNov("Paid")).toContain("|₹7,500|");
     expect(inNov("Came in")).toContain("|₹4,000|");
-    // None of it is Parent 2's: their page says so instead of showing another's.
-    expect(await open(db, "/cash/people?person=parent2")).toContain("Nothing you lent is still out.");
   });
 
   it("shows what else was paid the day of a payment nobody named, and leads to its payee", async () => {

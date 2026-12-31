@@ -10,7 +10,7 @@ import { meanings, questions } from "../analysis/decide";
 import { newsTone } from "../analysis/news";
 import { threeViews } from "../analysis/reading";
 import { fullMonths, moneyFlow, moneyView, paceOf } from "../analysis/money";
-import { byPayee, loansByPerson } from "../analysis/payees";
+import { byPayee } from "../analysis/payees";
 import { regularBuys } from "../analysis/sips";
 import { taxYearOf } from "../analysis/tax";
 import { requireAccess } from "../auth/guard";
@@ -70,7 +70,7 @@ import { front, lookOf, nameFor, opensOnFamily, personChoice, saveLook, saveNeed
 import { HomePage, NeedsBoard, WorthCard } from "./home";
 import { AskMore } from "./layout";
 import { DirectionPage, FlowsMarketPage, MarketNewsPage, MarketsPage, MoodPage, SignalsPage, ValuePage } from "./markets";
-import { BankSection, FlowsPage, MonthsPage, PayeePage, PayeesList, PayeesPage, PeoplePage, SpendingBody, SpendingPage, TagPage, type Listing } from "./money";
+import { BankSection, FlowsPage, MonthsPage, PayeePage, PayeesList, PayeesPage, SpendingBody, SpendingPage, TagPage, type Listing } from "./money";
 import { AccountPage, AddForm, AddSection, DueSections, Flash, HealthPage, HoldingPage, OtherAssets, parseRange, PoliciesSection, positions, RANGES, returnLabel, returnsScope, Section, type Position } from "./pages";
 import { isKind, payee } from "./payee";
 import { TagData } from "./payments";
@@ -756,28 +756,19 @@ dashboard.get("/cash/payee/:id{[0-9]+}", async (c) => {
   ]);
   if (!row) return c.notFound();
   const name = payee(row);
-  const [found, loans] = await Promise.all([
-    listTransactions(db, { payee: { name, byKind: isKind(name) }, personId: personId ?? undefined }),
-    payeeParts(db, { since: null, personId, loans: true }),
-  ]);
+  const found = await listTransactions(db, { payee: { name, byKind: isKind(name) }, personId: personId ?? undefined });
   return show(
     c,
     "/cash",
     <PayeePage
       id={Number(c.req.param("id"))}
       rows={found.filter((t) => payee(t) === name)}
-      loans={loansByPerson(loans, payee).find((l) => l.name === name) ?? null}
       today={today}
       whom={personId ? `${whose(people.find((p) => p.id === personId)?.displayName ?? personId)} accounts` : "any account"}
       all={c.req.query("show") === "all"}
     />,
     { title: name, back: { href: "/cash/payees", label: "Payees" }, tags: <TagData /> },
   );
-});
-
-dashboard.get("/cash/people", async (c) => {
-  const { db, today, personId } = await start(c);
-  return under(c, CASH_BACK, "People", <PeoplePage loans={loansByPerson(await payeeParts(db, { since: null, personId, loans: true }), payee)} today={today} />);
 });
 
 /** This tax year's bank rows as a file (?year=2025 for the one that began in April 2025). */

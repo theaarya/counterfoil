@@ -12,7 +12,7 @@ const MOST_TRIPS = 3;
 const MOST_KB: Record<string, number> = { "/": 125, "/cash": 64, "/wealth/3": 70 };
 const MOST_KB_ELSEWHERE = 55;
 const PAGES = [
-  "/", "/cash", "/cash/bank", "/cash/coming", "/cash/months", "/cash/payees", "/cash/people", "/cash/payee/1", "/wealth", "/wealth/assets", "/wealth/insurance", "/wealth/sips", "/wealth/inside", "/wealth/funds", "/wealth/returns",
+  "/", "/cash", "/cash/bank", "/cash/coming", "/cash/months", "/cash/payees", "/cash/payee/1", "/wealth", "/wealth/assets", "/wealth/insurance", "/wealth/sips", "/wealth/inside", "/wealth/funds", "/wealth/returns",
   "/wealth/mix", "/wealth/check", "/wealth/decisions", "/wealth/trades", "/wealth/3", "/markets", "/markets/mood", "/markets/value", "/markets/signals", "/markets/news", "/tax", "/tax/typed",
   "/tax/sheet/me", "/settings", "/settings/data", "/ask",
 ];

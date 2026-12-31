@@ -323,8 +323,6 @@ const INVESTED_CATEGORIES = ["Investment", "Savings"];
 // Money going out that is a loan, not a spend: lending it, or paying back what was borrowed (an outgoing
 // "Return").
 const LOAN_OUT_CATEGORIES = ["Lent", "Return"];
-/** Every tag that says money was lent, borrowed or paid back. */
-export const LOAN_CATEGORIES = ["Lent", "Borrowed", "Return"];
 /**
  * Rows whose payee is read off the bank text, not the source's name: there is none, or the text may say interest or a charge,
  * which wins (payee() in dashboard/payee.ts decides; this only has to catch every row it could).

@@ -2,7 +2,7 @@ import type { Child, FC } from "hono/jsx";
 import { DICGC_LIMIT_MINOR } from "../analysis/insurance";
 import { DUES_DAYS } from "../analysis/advice";
 import { different, moneyByMonth, monthDays, monthsOf, monthsThrough, paidByTheYear, UNTAGGED, type MoneyFlow, type MoneyView, type MonthDays } from "../analysis/money";
-import type { Loans, Payee } from "../analysis/payees";
+import type { Payee } from "../analysis/payees";
 import type { TagChoice } from "../db/tags";
 import type { AccountView, MonthlyFlow, TxnRow } from "../db/queries";
 import { addMonths } from "../lib/dates";
@@ -344,7 +344,6 @@ export const SpendingPage: FC<Parameters<typeof SpendingBody>[0]> = (props) => (
           ["Month by month", "What was spent, invested and left over, and each category by month", "/cash/months"],
           ["Who it went to", "Every payee, most first, the account it left from, and the biggest payments", `/cash/out?month=${props.month}`],
           ["Payees", "Find anyone you paid in the last year, and every payment to them", "/cash/payees"],
-          ["People", "What you lent and borrowed, what was paid back, and what is still out", "/cash/people"],
           ["Money in", "Salary, interest and the rest, month by month", `/cash/in?month=${props.month}`],
           ["Money in the bank", "What is free after the bills due soon and the months of spending you keep", "/cash/bank"],
           ["Coming up", "Bills, premiums, deposits and tax dates over the next year", "/cash/coming"],
@@ -687,7 +686,7 @@ export const PayeesPage: FC<Parameters<typeof PayeesList>[0] & { family: boolean
 const middle = (values: number[]) => values.sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)] ?? 0;
 
 /** Every payment with one payee: newest first in `rows`. */
-export const PayeePage: FC<{ id: number; rows: TxnRow[]; loans: Loans | null; today: string; whom: string; all: boolean }> = ({ id, rows, loans, today, whom, all }) => {
+export const PayeePage: FC<{ id: number; rows: TxnRow[]; today: string; whom: string; all: boolean }> = ({ id, rows, today, whom, all }) => {
   if (rows.length === 0)
     return (
       <div class="page">
@@ -730,11 +729,6 @@ export const PayeePage: FC<{ id: number; rows: TxnRow[]; loans: Loans | null; to
             </div>
           ) : null}
         </div>
-        {loans ? (
-          <p class="muted sm">
-            <Figs text={loanWords(loans)} /> <a href="/cash/people">People</a>
-          </p>
-        ) : null}
         {sides.map(({ says, values }) => (
           <>
             {sides.length > 1 ? <h3 class="sub">{says}</h3> : null}
@@ -760,65 +754,6 @@ export const PayeePage: FC<{ id: number; rows: TxnRow[]; loans: Loans | null; to
           ) : null}
         </div>
       </Section>
-    </div>
-  );
-};
-
-// ── People: lent, borrowed and paid back ────────────────────────
-
-const loanParts = (l: Loans) =>
-  [
-    [l.lent, "lent"],
-    [l.theyPaid, "paid back to you"],
-    [l.borrowed, "borrowed"],
-    [l.youPaid, "paid back by you"],
-  ]
-    .filter(([minor]) => (minor as number) > 0)
-    .map(([minor, says]) => `${inr(minor as number)} ${says}`)
-    .join(" · ");
-const loanWords = (l: Loans) => `${loanParts(l)}. ${Math.abs(l.out) < EVEN_PAISE ? "Even." : l.out > 0 ? `${inr(l.out)} is still out.` : `${inr(-l.out)} more came in than went out.`}`;
-
-export const PeoplePage: FC<{ loans: Loans[]; today: string }> = ({ loans, today }) => {
-  const out = loans.filter((l) => l.out >= EVEN_PAISE);
-  const over = loans.filter((l) => l.out <= -EVEN_PAISE);
-  const even = loans.filter((l) => Math.abs(l.out) < EVEN_PAISE);
-  const list = (of: Loans[]) => (
-    <ol class="panel rows wrap">
-      {of.map((l) => (
-        <li>
-          <a class="row" href={`/cash/payee/${l.id}`}>
-            <span style="min-width:0">
-              <span class="t">{l.name}</span>
-              <span class="s">
-                <Figs text={`${loanParts(l)} · last ${l.last.slice(0, 4) === today.slice(0, 4) ? dayMonth(l.last) : longDate(l.last)}`} />
-              </span>
-            </span>
-            <span class="r">
-              <span class="v">{inr(Math.abs(l.out))}</span>
-            </span>
-          </a>
-        </li>
-      ))}
-    </ol>
-  );
-  const total = (of: Loans[]) => <span class="fig">{inr(of.reduce((s, l) => s + Math.abs(l.out), 0))}</span>;
-  return (
-    <div class="page">
-      <Section id="out" title="Still out" meta={out.length > 0 ? total(out) : undefined}>
-        {out.length > 0 ? list(out) : <p class="empty">Nothing you lent is still out.</p>}
-      </Section>
-      {over.length > 0 ? (
-        <Section id="over" title="More came in than went out" meta={total(over)}>
-          {list(over)}
-          <p class="note">You borrowed it, or they paid you back for something tagged as your own spending.</p>
-        </Section>
-      ) : null}
-      {even.length > 0 ? (
-        <Section title="Even" meta={String(even.length)}>
-          {list(even)}
-        </Section>
-      ) : null}
-      <p class="note">Only payments tagged Lent, Borrowed or Return count, for as long as Counterfoil has records. Money paid back in cash, from another name or through someone else isn't matched, so check before you ask anyone.</p>
     </div>
   );
 };

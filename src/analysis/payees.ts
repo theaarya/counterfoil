@@ -1,4 +1,4 @@
-// Everyone money went to or came from, added up by name, and what is still out with each person. Pure; amounts are paise.
+// Everyone money went to or came from, added up by name. Pure; amounts are paise.
 
 /** What the database adds up before names are told apart: one payee can come as several of these. */
 export interface PayeePart {
@@ -7,7 +7,7 @@ export interface PayeePart {
   merchant: string | null;
   /** The bank text, where the name is read off it. */
   narration: string | null;
-  /** The latest payment's tag, or the one they all share when loans are asked for. */
+  /** The latest payment's tag. */
   category: string;
   last: string;
   paidMinor: number;
@@ -39,34 +39,4 @@ export function byPayee(parts: readonly PayeePart[], name: Named): Payee[] {
     seen.came += part.came;
   }
   return [...all.values()].sort((a, b) => b.paidMinor - a.paidMinor || b.cameMinor - a.cameMinor || a.name.localeCompare(b.name));
-}
-
-/** Money lent and borrowed with one person. */
-export interface Loans {
-  id: number;
-  name: string;
-  last: string;
-  lent: number;
-  borrowed: number;
-  /** Paid back by them, and by you. */
-  theyPaid: number;
-  youPaid: number;
-  /** Went out less came in: above zero, that much is still with them. */
-  out: number;
-}
-
-/** `parts` split by tag, loans only. Largest difference first. */
-export function loansByPerson(parts: readonly PayeePart[], name: Named): Loans[] {
-  const all = new Map<string, Loans>();
-  for (const p of parts) {
-    const who = name(p);
-    const l = all.get(who) ?? { id: p.id, name: who, last: p.last, lent: 0, borrowed: 0, theyPaid: 0, youPaid: 0, out: 0 };
-    all.set(who, l);
-    if (p.last > l.last) Object.assign(l, { id: p.id, last: p.last });
-    const returned = p.category.trim().toLowerCase() === "return";
-    l[returned ? "youPaid" : "lent"] += p.paidMinor;
-    l[returned ? "theyPaid" : "borrowed"] += p.cameMinor;
-    l.out += p.paidMinor - p.cameMinor;
-  }
-  return [...all.values()].sort((a, b) => Math.abs(b.out) - Math.abs(a.out) || b.last.localeCompare(a.last));
 }

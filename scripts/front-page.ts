@@ -11,6 +11,9 @@ export const PICTURES = "/front";
 const REPO = "https://github.com/theaarya/counterfoil";
 /** A shared link's picture needs a whole address. */
 const SITE = "https://counterfoil.aaryashah.dev";
+/** Who made it, and where the rest of his work is. */
+const MAKER = "Aarya Shah";
+export const MAKER_SITE = "https://aaryashah.dev";
 const TITLE = "Counterfoil: a whole household's money in one private place";
 const SAYS = "Net worth, spending, investments and tax, for families in India whose money sits in several banks, brokers, deposits and drawers.";
 
@@ -38,6 +41,8 @@ const CSS = `
 .front .screen p { margin-bottom: 16px; color: var(--text-2); font-size: 16px; }
 .front img { display: block; width: 100%; height: auto; }
 .front .made { margin-bottom: 28px; }
+.front footer { margin-top: 56px; font-size: 14px; color: var(--text-2); }
+.front footer a { display: inline-block; padding: 12px 0; color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 @media (max-width: 639px) { .front .go a { flex: 1 1 100%; } }
 `;
 
@@ -54,6 +59,16 @@ const picture = (name: string, line: string, wide: number, phone: number) => {
 </picture>`;
 };
 
+/** What search engines read: only what the page itself says. */
+const ABOUT = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "Counterfoil",
+  description: SAYS,
+  url: `${SITE}/`,
+  author: { "@type": "Person", "@id": `${MAKER_SITE}/#person`, name: MAKER },
+});
+
 export const frontPage = () => `<!DOCTYPE html>
 <html lang="en-IN">
 <head>
@@ -63,6 +78,8 @@ export const frontPage = () => `<!DOCTYPE html>
 <meta name="theme-color" content="${GROUND.dark}" media="(prefers-color-scheme: dark)">
 <title>${TITLE}</title>
 <meta name="description" content="${SAYS}">
+<meta name="author" content="${MAKER}">
+<link rel="author" href="${MAKER_SITE}/">
 <link rel="canonical" href="${SITE}/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="${SITE}/">
@@ -77,6 +94,7 @@ export const frontPage = () => `<!DOCTYPE html>
 <link rel="preload" href="/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin="anonymous">
 <link rel="stylesheet" href="${CSS_PATH}">
 <style>${CSS}</style>
+<script type="application/ld+json">${ABOUT}</script>
 </head>
 <body>
 <main class="front">
@@ -89,6 +107,7 @@ export const frontPage = () => `<!DOCTYPE html>
 </header>
 <p class="demo made">The family and every figure in these screens are invented.</p>
 ${SCREENS.map(([name, line, href, wide, phone]) => `<a class="screen" href="${href}"><h2>${name}</h2><p>${line}</p>${picture(name, line, wide, phone)}</a>`).join("\n")}
+<footer><a href="${MAKER_SITE}/?utm_source=counterfoil&amp;utm_medium=product">Made by ${MAKER}</a></footer>
 </main>
 </body>
 </html>

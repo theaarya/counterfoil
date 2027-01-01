@@ -7,13 +7,14 @@
 
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { mock } from "node:test";
 import { pathToFileURL } from "node:url";
 import { app } from "../src/app";
 import { CSS_PATH, SCRIPT_PATH } from "../src/dashboard/files";
 import { EVERYONE } from "../src/dashboard/frame";
-import { istDate } from "../src/lib/dates";
+import { addDays, istDate } from "../src/lib/dates";
 import { createTestDb } from "../test/helpers/d1";
-import { DEMO_HOME, frontPage, PICTURES } from "./front-page";
+import { DEMO_HOME, frontPage, MAKER_SITE, PICTURES } from "./front-page";
 import { SAMPLE_YEAR_DAYS, seedSampleData, seedSampleNights, seedSampleViews, seedSampleYear } from "./sample-data";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -32,6 +33,9 @@ const HEADERS = `/*
 `;
 /** After a part is swapped, the app keeps "whose money" on it by ?person=; here each person has addresses of their own. */
 const WHO_AFTER_SWAP = /document\.querySelectorAll\("\.who a"\)\.forEach\(w=>\{.*?\}\);/;
+
+/** The front page is listed in the sitemap of its maker's own site. */
+const ROBOTS = `Sitemap: ${MAKER_SITE}/sitemap.xml\n`;
 
 /** What needs typing, a sign-in, a model or a file, and so isn't in the demo. */
 const CLOSED = /^\/(settings|ask|ai|cards|data|connections|mcp|authorize|oauth|quick-add|tax\/typed|wealth\/check|cash\/tag|cash\/payments\.csv)(\/|$)/;
@@ -76,8 +80,21 @@ export function addressOf(person: string, path: string, query: URLSearchParams):
   return words.length > 0 ? `${page}/q-${words.join("-")}` : page;
 }
 
+/** The last day of the last month that is over, or today if it ends one: a month just begun has nothing in it to show. */
+export const lastMonthEnd = (today: string) => addDays(`${addDays(today, 1).slice(0, 7)}-01`, -1);
+
 /** Every file of the demo by its name, for as many links as there are from Home. */
-export async function demoFiles(today = istDate(new Date()), days = SAMPLE_YEAR_DAYS): Promise<Map<string, string>> {
+export async function demoFiles(today = lastMonthEnd(istDate(new Date())), days = SAMPLE_YEAR_DAYS): Promise<Map<string, string>> {
+  // The app asks the clock what day it is, so that stands at noon in India on the demo's day until its pages are made.
+  mock.timers.enable({ apis: ["Date"], now: new Date(`${today}T12:00:00+05:30`) });
+  try {
+    return await filesOn(today, days);
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+async function filesOn(today: string, days: number): Promise<Map<string, string>> {
   const db = createTestDb();
   await seedSampleData(db, today, days);
   await seedSampleViews(db, today);
@@ -147,6 +164,7 @@ export async function demoFiles(today = istDate(new Date()), days = SAMPLE_YEAR_
   const files = new Map<string, string>();
   for (const [address, { html, place }] of pages) files.set(`${address}.html`, linked(html, place));
   files.set("/index.html", frontPage());
+  files.set("/robots.txt", ROBOTS);
   const home = { person: EVERYONE, url: new URL("http://localhost/") };
   files.set("/404.html", linked(viewOnly(await (await open("/nowhere")).text()), home));
   files.set(CSS_PATH, await (await open(CSS_PATH)).text());

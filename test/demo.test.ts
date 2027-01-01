@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { demoFiles } from "../scripts/build-demo";
-import { DEMO_HOME, PICTURES } from "../scripts/front-page";
+import { demoFiles, lastMonthEnd } from "../scripts/build-demo";
+import { DEMO_HOME, MAKER_SITE, PICTURES } from "../scripts/front-page";
 import { app } from "../src/app";
 
 // The demo is for anyone to open, so what it can't do matters more than what it shows.
@@ -41,6 +41,12 @@ describe("the view only demo", () => {
     }
   });
 
+  it("stands at the end of a whole month, whatever day it is made on", () => {
+    expect(["2027-01-01", "2027-01-30", "2027-01-31", "2028-03-01"].map(lastMonthEnd)).toEqual(["2026-12-31", "2026-12-31", "2027-01-31", "2028-02-29"]);
+    expect(files.get(`${DEMO_HOME}.html`)).toContain("Sun 20 Dec 2026");
+    expect(files.get("/cash.html")).not.toContain("Nothing spent in");
+  });
+
   it("leads only to files it has, each person's pages to their own", () => {
     const broken = new Set<string>();
     for (const [name, html] of pages())
@@ -63,6 +69,16 @@ describe("the front page", () => {
     const pictures = [...html.matchAll(/(?:src|srcset|content)="(?:https:\/\/[^/"]+)?(\/[^"]+\.(?:webp|jpg))"/g)].map(([, at]) => at as string);
     expect(pictures.length).toBe(17);
     for (const at of pictures) expect([at, existsSync(join(ROOT, "docs/screenshots/front", at.slice(PICTURES.length)))]).toEqual([at, true]);
+  });
+
+  it("says who made it, to readers and to search engines, and the demo's pages don't", () => {
+    const html = files.get("/index.html") ?? "";
+    expect(html).toContain(`<a href="${MAKER_SITE}/?utm_source=counterfoil&amp;utm_medium=product">Made by Aarya Shah</a>`);
+    expect(html).toContain(`<link rel="author" href="${MAKER_SITE}/">`);
+    const about = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/.exec(html)?.[1] ?? "");
+    expect(Object.keys(about)).toEqual(["@context", "@type", "name", "description", "url", "author"]);
+    expect(about.author["@id"]).toBe(`${MAKER_SITE}/#person`);
+    for (const [name, page] of pages()) if (name !== "/index.html") expect(page, name).not.toContain(MAKER_SITE);
   });
 
   it("is not where the demo's own Home links lead", () => {
@@ -113,6 +129,7 @@ describe("the demo as Cloudflare's own server hands it out", () => {
       expect([path, res.status, res.headers.get("x-content-type-options")]).toEqual([path, 200, "nosniff"]);
       expect(res.headers.get("content-security-policy")).toContain("form-action 'none'; frame-ancestors 'none'");
     }
+    expect(await (await fetch(`${origin}/robots.txt`)).text()).toBe(`Sitemap: ${MAKER_SITE}/sitemap.xml\n`);
     for (const path of ["/settings", "/settings/connect", "/ask", "/mcp", "/cash/payments.csv", "/nowhere"]) expect([path, (await fetch(origin + path)).status]).toEqual([path, 404]);
   });
 });
